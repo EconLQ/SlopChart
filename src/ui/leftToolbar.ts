@@ -1,0 +1,153 @@
+import type { DrawingToolId } from '../types';
+
+export interface LeftToolbarCallbacks {
+  onSelectTool: (tool: DrawingToolId) => void;
+  onResetZoom: () => void;
+  onClearDrawings: () => void;
+}
+
+interface ToolItem {
+  id: DrawingToolId;
+  label: string;
+  svg: string;
+}
+
+const TOOLS: ToolItem[] = [
+  {
+    id: 'cursor',
+    label: 'Crosshair',
+    svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.5">
+      <path d="M11 3v5M11 14v5M3 11h5M14 11h5" stroke-linecap="round"/>
+      <circle cx="11" cy="11" r="1.4" fill="currentColor"/>
+    </svg>`,
+  },
+  {
+    id: 'segment',
+    label: 'Trend Line',
+    svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.5">
+      <path d="M5 17L17 5" stroke-linecap="round"/>
+      <circle cx="5" cy="17" r="1.8" fill="#fff"/>
+      <circle cx="17" cy="5" r="1.8" fill="#fff"/>
+    </svg>`,
+  },
+  {
+    id: 'horizontalStraightLine',
+    label: 'Horizontal Line',
+    svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.5">
+      <path d="M3 11h16" stroke-linecap="round"/>
+      <circle cx="11" cy="11" r="1.8" fill="#fff"/>
+    </svg>`,
+  },
+  {
+    id: 'rayLine',
+    label: 'Ray',
+    svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.5">
+      <path d="M5 16L18 4" stroke-linecap="round"/>
+      <circle cx="5" cy="16" r="1.8" fill="#fff"/>
+      <path d="M14 4h4v4" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>`,
+  },
+  {
+    id: 'priceLine',
+    label: 'Price Line',
+    svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.5">
+      <path d="M4 11h14" stroke-dasharray="2.5 2.5" stroke-linecap="round"/>
+      <rect x="13" y="8" width="6" height="6" rx="1" fill="#fff"/>
+    </svg>`,
+  },
+  {
+    id: 'parallelStraightLine',
+    label: 'Parallel Channel',
+    svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.5">
+      <path d="M4 14L14 4M8 18L18 8" stroke-linecap="round"/>
+      <circle cx="4" cy="14" r="1.5" fill="#fff"/>
+      <circle cx="14" cy="4" r="1.5" fill="#fff"/>
+      <circle cx="18" cy="8" r="1.5" fill="#fff"/>
+    </svg>`,
+  },
+  {
+    id: 'fibonacciLine',
+    label: 'Fib Retracement',
+    svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.4">
+      <path d="M4 5h14M4 9h14M4 13h14M4 17h14" stroke-linecap="round"/>
+      <circle cx="6" cy="5" r="1.4" fill="#fff"/>
+      <circle cx="16" cy="17" r="1.4" fill="#fff"/>
+    </svg>`,
+  },
+  {
+    id: 'simpleAnnotation',
+    label: 'Text Note',
+    svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6">
+      <path d="M6 5h10M11 5v12M8.5 17h5" stroke-linecap="round"/>
+    </svg>`,
+  },
+];
+
+export class LeftToolbar {
+  private root: HTMLElement;
+  private cb: LeftToolbarCallbacks;
+  private activeTool: DrawingToolId = 'cursor';
+
+  constructor(root: HTMLElement, cb: LeftToolbarCallbacks) {
+    this.root = root;
+    this.cb = cb;
+    this.render();
+  }
+
+  setActiveTool(tool: DrawingToolId): void {
+    this.activeTool = tool;
+    this.render();
+  }
+
+  private render(): void {
+    this.root.innerHTML = `
+      <div class="lt-tools">
+        ${TOOLS.map(
+          (tool) => `
+            <button
+              type="button"
+              class="lt-btn ${this.activeTool === tool.id ? 'is-active' : ''}"
+              data-tool="${tool.id}"
+              title="${tool.label}"
+              aria-label="${tool.label}"
+            >
+              ${tool.svg}
+            </button>
+          `
+        ).join('')}
+      </div>
+      <div class="lt-divider"></div>
+      <div class="lt-actions">
+        <button type="button" class="lt-btn" data-action="reset-zoom" title="Reset chart zoom">
+          <svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.5">
+            <circle cx="10" cy="10" r="5.5"/>
+            <path d="M14.2 14.2L18 18" stroke-linecap="round"/>
+            <path d="M8 10h4M10 8v4" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <button type="button" class="lt-btn lt-btn-danger" data-action="clear-drawings" title="Remove all drawings">
+          <svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M5 7h12M9 7V5h4v2M7 7l.7 10.5a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9L15 7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+    `;
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tool = btn.dataset.tool as DrawingToolId;
+        this.activeTool = tool;
+        this.render();
+        this.cb.onSelectTool(tool);
+      });
+    });
+
+    this.root.querySelector('[data-action="reset-zoom"]')?.addEventListener('click', () => {
+      this.cb.onResetZoom();
+    });
+
+    this.root.querySelector('[data-action="clear-drawings"]')?.addEventListener('click', () => {
+      this.cb.onClearDrawings();
+    });
+  }
+}

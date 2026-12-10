@@ -1,0 +1,306 @@
+import {
+  TIMEFRAMES,
+  type CacheStats,
+  type ChartVisualType,
+  type IndicatorId,
+  type Timeframe,
+} from '../types';
+import { escapeHtml } from '../utils/format';
+
+export interface TopToolbarCallbacks {
+  onOpenSymbolSearch: () => void;
+  onSelectTimeframe: (tf: Timeframe) => void;
+  onSelectVisualType: (type: ChartVisualType) => void;
+  onToggleIndicator: (id: IndicatorId) => void;
+  onRefresh: () => void;
+  onClearCache: () => void;
+}
+
+const INDICATOR_OPTIONS: Array<{ id: IndicatorId; label: string; desc: string }> = [
+  { id: 'EMA', label: 'EMA (20, 50)', desc: 'Exponential Moving Average' },
+  { id: 'MA', label: 'MA (20, 50, 200)', desc: 'Simple Moving Average' },
+  { id: 'BOLL', label: 'Bollinger Bands', desc: 'Volatility envelope' },
+  { id: 'RSI', label: 'RSI (14)', desc: 'Relative Strength Index' },
+  { id: 'MACD', label: 'MACD', desc: 'Moving Average Convergence' },
+];
+
+const VISUAL_OPTIONS: Array<{ id: ChartVisualType; label: string }> = [
+  { id: 'candle_solid', label: 'Candles' },
+  { id: 'candle_stroke', label: 'Hollow candles' },
+  { id: 'area', label: 'Area' },
+];
+
+export class TopToolbar {
+  private root: HTMLElement;
+  private cb: TopToolbarCallbacks;
+  private symbol = 'IWM';
+  private timeframe: Timeframe = '1D';
+  private visualType: ChartVisualType = 'candle_solid';
+  private activeIndicators = new Set<IndicatorId>();
+  private cacheStats: CacheStats = {
+    candleEntries: 0,
+    quoteEntries: 0,
+    searchEntries: 0,
+    sessionHits: 0,
+    sessionMisses: 0,
+  };
+  private isLoading = false;
+  private openMenu: 'indicators' | 'style' | 'cache' | null = null;
+  private docClickHandler: (e: MouseEvent) => void;
+
+  constructor(root: HTMLElement, cb: TopToolbarCallbacks) {
+    this.root = root;
+    this.cb = cb;
+
+    this.docClickHandler = (e: MouseEvent) => {
+      if (this.openMenu && !this.root.contains(e.target as Node)) {
+        this.openMenu = null;
+        this.render();
+      }
+    };
+    document.addEventListener('click', this.docClickHandler);
+    this.render();
+  }
+
+  update(state: {
+    symbol?: string;
+    timeframe?: Timeframe;
+    visualType?: ChartVisualType;
+    activeIndicators?: IndicatorId[];
+    cacheStats?: CacheStats;
+    isLoading?: boolean;
+  }): void {
+    if (state.symbol !== undefined) this.symbol = state.symbol;
+    if (state.timeframe !== undefined) this.timeframe = state.timeframe;
+    if (state.visualType !== undefined) this.visualType = state.visualType;
+    if (state.activeIndicators !== undefined) {
+      this.activeIndicators = new Set(state.activeIndicators);
+    }
+    if (state.cacheStats !== undefined) this.cacheStats = state.cacheStats;
+    if (state.isLoading !== undefined) this.isLoading = state.isLoading;
+    this.render();
+  }
+
+  private render(): void {
+    const totalCached =
+      this.cacheStats.candleEntries +
+      this.cacheStats.quoteEntries +
+      this.cacheStats.searchEntries;
+
+    this.root.innerHTML = `
+      <div class="tb-group tb-left">
+        <button
+          type="button"
+          class="tb-symbol-btn"
+          data-action="open-search"
+          title="Search ticker (or just start typing letters)"
+        >
+          <svg class="tb-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6">
+            <circle cx="8" cy="8" r="5.2" />
+            <path d="M12 12l3.8 3.8" stroke-linecap="round" />
+          </svg>
+          <span class="tb-symbol-text">${escapeHtml(this.symbol)}</span>
+          <span class="tb-symbol-placeholder">Search ticker</span>
+        </button>
+
+        <span class="tb-sep"></span>
+
+        <div class="tb-timeframes" role="group" aria-label="Timeframe">
+          ${TIMEFRAMES.map(
+            (tf) => `
+              <button
+                type="button"
+                class="tb-tf-btn ${tf === this.timeframe ? 'is-active' : ''}"
+                data-tf="${tf}"
+                title="Switch timeframe to ${tf} (or type a number)"
+              >${tf}</button>
+            `
+          ).join('')}
+        </div>
+
+        <span class="tb-sep"></span>
+
+        <div class="tb-dropdown">
+          <button
+            type="button"
+            class="tb-btn ${this.openMenu === 'style' ? 'is-open' : ''}"
+            data-menu="style"
+            title="Chart style"
+          >
+            <svg class="tb-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M5 3v12M5 6h0M13 4v10" stroke-linecap="round"/>
+              <rect x="3.5" y="6" width="3" height="6" rx="0.5" fill="currentColor" />
+              <rect x="11.5" y="7" width="3" height="5" rx="0.5" fill="none" />
+            </svg>
+            <span class="tb-btn-label">${VISUAL_OPTIONS.find((v) => v.id === this.visualType)?.label ?? 'Candles'}</span>
+            <svg class="tb-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M3 4.5L6 7.5L9 4.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+          ${
+            this.openMenu === 'style'
+              ? `<div class="tb-popover">
+                  ${VISUAL_OPTIONS.map(
+                    (opt) => `
+                      <button
+                        type="button"
+                        class="tb-pop-item ${opt.id === this.visualType ? 'is-selected' : ''}"
+                        data-visual="${opt.id}"
+                      >
+                        <span>${opt.label}</span>
+                        ${opt.id === this.visualType ? '<span class="tb-check">✓</span>' : ''}
+                      </button>
+                    `
+                  ).join('')}
+                </div>`
+              : ''
+          }
+        </div>
+
+        <span class="tb-sep"></span>
+
+        <div class="tb-dropdown">
+          <button
+            type="button"
+            class="tb-btn ${this.openMenu === 'indicators' ? 'is-open' : ''}"
+            data-menu="indicators"
+            title="Technical Indicators"
+          >
+            <svg class="tb-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M2.5 13l4-5 3.5 3 5.5-7" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span class="tb-btn-label">Indicators</span>
+            ${
+              this.activeIndicators.size > 0
+                ? `<span class="tb-badge">${this.activeIndicators.size}</span>`
+                : ''
+            }
+          </button>
+          ${
+            this.openMenu === 'indicators'
+              ? `<div class="tb-popover tb-popover-wide">
+                  <div class="tb-pop-header">Technical Indicators</div>
+                  ${INDICATOR_OPTIONS.map((ind) => {
+                    const active = this.activeIndicators.has(ind.id);
+                    return `
+                      <button
+                        type="button"
+                        class="tb-pop-item ${active ? 'is-selected' : ''}"
+                        data-indicator="${ind.id}"
+                      >
+                        <div class="tb-pop-meta">
+                          <span class="tb-pop-title">${ind.label}</span>
+                          <span class="tb-pop-desc">${ind.desc}</span>
+                        </div>
+                        <span class="tb-check">${active ? '✓' : ''}</span>
+                      </button>
+                    `;
+                  }).join('')}
+                </div>`
+              : ''
+          }
+        </div>
+      </div>
+
+      <div class="tb-group tb-right">
+        <div class="tb-kbd-hint" title="Start typing letters to search a ticker, or digits to switch timeframe">
+          <kbd>A-Z</kbd> Ticker &nbsp;·&nbsp; <kbd>0-9</kbd> Interval
+        </div>
+
+        <span class="tb-sep"></span>
+
+        <div class="tb-dropdown">
+          <button
+            type="button"
+            class="tb-btn tb-cache-btn ${this.openMenu === 'cache' ? 'is-open' : ''}"
+            data-menu="cache"
+            title="IndexedDB local cache stats"
+          >
+            <span class="tb-cache-dot"></span>
+            <span class="tb-btn-label">IDB Cache (${totalCached})</span>
+          </button>
+          ${
+            this.openMenu === 'cache'
+              ? `<div class="tb-popover tb-popover-right tb-cache-popover">
+                  <div class="tb-pop-header">IndexedDB Cache</div>
+                  <div class="tb-cache-rows">
+                    <div class="tb-cache-row"><span>Cached charts</span><strong>${this.cacheStats.candleEntries}</strong></div>
+                    <div class="tb-cache-row"><span>Cached quotes</span><strong>${this.cacheStats.quoteEntries}</strong></div>
+                    <div class="tb-cache-row"><span>Cached searches</span><strong>${this.cacheStats.searchEntries}</strong></div>
+                    <div class="tb-cache-row"><span>Session hits / API calls</span><strong>${this.cacheStats.sessionHits} / ${this.cacheStats.sessionMisses}</strong></div>
+                  </div>
+                  <button type="button" class="tb-cache-clear-btn" data-action="clear-cache">
+                    Clear cached API data
+                  </button>
+                </div>`
+              : ''
+          }
+        </div>
+
+        <button
+          type="button"
+          class="tb-icon-btn ${this.isLoading ? 'is-spinning' : ''}"
+          data-action="refresh"
+          title="Force refresh from Yahoo Finance"
+        >
+          <svg class="tb-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path d="M14.8 9a5.8 5.8 0 1 1-1.4-3.8" stroke-linecap="round" />
+            <path d="M14.8 3.2v2.6h-2.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+    `;
+
+    this.bindEvents();
+  }
+
+  private bindEvents(): void {
+    this.root
+      .querySelector('[data-action="open-search"]')
+      ?.addEventListener('click', () => this.cb.onOpenSymbolSearch());
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-tf]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tf = btn.dataset.tf as Timeframe;
+        this.cb.onSelectTimeframe(tf);
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-menu]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const menu = btn.dataset.menu as 'indicators' | 'style' | 'cache';
+        this.openMenu = this.openMenu === menu ? null : menu;
+        this.render();
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-visual]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const visual = btn.dataset.visual as ChartVisualType;
+        this.openMenu = null;
+        this.cb.onSelectVisualType(visual);
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-indicator]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const ind = btn.dataset.indicator as IndicatorId;
+        this.cb.onToggleIndicator(ind);
+      });
+    });
+
+    this.root.querySelector('[data-action="refresh"]')?.addEventListener('click', () => {
+      this.cb.onRefresh();
+    });
+
+    this.root.querySelector('[data-action="clear-cache"]')?.addEventListener('click', () => {
+      this.openMenu = null;
+      this.cb.onClearCache();
+    });
+  }
+
+  destroy(): void {
+    document.removeEventListener('click', this.docClickHandler);
+  }
+}
