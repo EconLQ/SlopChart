@@ -8,8 +8,10 @@ import {
   type Styles,
 } from 'klinecharts';
 import {
+  DEFAULT_CHART_COLORS,
   TIMEFRAME_CONFIGS,
   type CandleBar,
+  type ChartColorSettings,
   type ChartVisualType,
   type DrawingToolId,
   type IndicatorId,
@@ -17,11 +19,8 @@ import {
   type SavedDrawingPoint,
   type Timeframe,
 } from '../types';
-
-const UP_COLOR = '#089981';
-const DOWN_COLOR = '#f23645';
-const UP_VOL_COLOR = 'rgba(8, 153, 129, 0.42)';
-const DOWN_VOL_COLOR = 'rgba(242, 54, 69, 0.42)';
+import getTheme, { getCanvasTone } from '../styles/theme';
+import { hexToRgba, isDarkColor } from '../utils/appearance';
 
 const MAIN_PANE_INDICATORS = new Set<IndicatorId>(['EMA', 'MA', 'BOLL']);
 
@@ -30,20 +29,34 @@ export interface CrosshairBarEvent {
   prevBar: CandleBar | null;
 }
 
-function buildTradingViewStyles(visualType: ChartVisualType): DeepPartial<Styles> {
+function buildTradingViewStyles(
+  visualType: ChartVisualType,
+  colors: ChartColorSettings
+): DeepPartial<Styles> {
+  const theme = getTheme();
+  const canvasTone = getCanvasTone(colors.canvasBg);
+  const fontFamily = theme.fonts.sans;
+  const neutralColor = theme.colors.neutral;
+  const lastPriceTextColor =
+    !isDarkColor(colors.upBody) && !isDarkColor(colors.downBody)
+      ? getTheme('light').colors.textPrimary
+      : theme.colors.onAccent;
+  const upVolColor = hexToRgba(colors.upBody, 0.42);
+  const downVolColor = hexToRgba(colors.downBody, 0.42);
+
   return {
     grid: {
       show: true,
       horizontal: {
         show: true,
         size: 1,
-        color: '#f0f3fa',
+        color: canvasTone.gridLine,
         style: 'solid',
       },
       vertical: {
         show: true,
         size: 1,
-        color: '#f0f3fa',
+        color: canvasTone.gridLine,
         style: 'solid',
       },
     },
@@ -51,30 +64,30 @@ function buildTradingViewStyles(visualType: ChartVisualType): DeepPartial<Styles
       type: visualType,
       bar: {
         compareRule: 'current_open',
-        upColor: UP_COLOR,
-        downColor: DOWN_COLOR,
-        noChangeColor: '#787b86',
-        upBorderColor: UP_COLOR,
-        downBorderColor: DOWN_COLOR,
-        noChangeBorderColor: '#787b86',
-        upWickColor: UP_COLOR,
-        downWickColor: DOWN_COLOR,
-        noChangeWickColor: '#787b86',
+        upColor: colors.upBody,
+        downColor: colors.downBody,
+        noChangeColor: neutralColor,
+        upBorderColor: colors.upBorder,
+        downBorderColor: colors.downBorder,
+        noChangeBorderColor: neutralColor,
+        upWickColor: colors.upWick,
+        downWickColor: colors.downWick,
+        noChangeWickColor: neutralColor,
       },
       area: {
         lineSize: 2,
-        lineColor: '#2962ff',
+        lineColor: theme.chart.areaLineColor,
         value: 'close',
         smooth: false,
         backgroundColor: [
-          { offset: 0, color: 'rgba(41, 98, 255, 0.02)' },
-          { offset: 1, color: 'rgba(41, 98, 255, 0.22)' },
+          { offset: 0, color: theme.chart.areaGradientTop },
+          { offset: 1, color: theme.chart.areaGradientBottom },
         ],
         point: {
           show: true,
-          color: '#2962ff',
+          color: theme.chart.areaLineColor,
           radius: 3,
-          rippleColor: 'rgba(41, 98, 255, 0.25)',
+          rippleColor: theme.chart.areaPointRipple,
           rippleRadius: 7,
           animation: true,
           animationDuration: 1000,
@@ -84,26 +97,26 @@ function buildTradingViewStyles(visualType: ChartVisualType): DeepPartial<Styles
         show: true,
         high: {
           show: false,
-          color: '#787b86',
+          color: canvasTone.axisTickText,
           textOffset: 4,
           textSize: 11,
-          textFamily: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif',
+          textFamily: fontFamily,
           textWeight: 'normal',
         },
         low: {
           show: false,
-          color: '#787b86',
+          color: canvasTone.axisTickText,
           textOffset: 4,
           textSize: 11,
-          textFamily: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif',
+          textFamily: fontFamily,
           textWeight: 'normal',
         },
         last: {
           show: true,
           compareRule: 'current_open',
-          upColor: UP_COLOR,
-          downColor: DOWN_COLOR,
-          noChangeColor: '#787b86',
+          upColor: colors.upBody,
+          downColor: colors.downBody,
+          noChangeColor: neutralColor,
           line: {
             show: true,
             style: 'dashed',
@@ -118,8 +131,8 @@ function buildTradingViewStyles(visualType: ChartVisualType): DeepPartial<Styles
             paddingTop: 4,
             paddingRight: 6,
             paddingBottom: 4,
-            color: '#ffffff',
-            family: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif',
+            color: lastPriceTextColor,
+            family: fontFamily,
             weight: '600',
             borderRadius: 2,
           },
@@ -136,25 +149,26 @@ function buildTradingViewStyles(visualType: ChartVisualType): DeepPartial<Styles
           borderStyle: 'solid',
           borderSize: 0,
           borderDashedValue: [2, 2],
-          upColor: UP_VOL_COLOR,
-          downColor: DOWN_VOL_COLOR,
-          noChangeColor: 'rgba(120, 123, 134, 0.35)',
+          upColor: upVolColor,
+          downColor: downVolColor,
+          noChangeColor: theme.chart.noChangeVolume,
         },
       ],
-      lines: [
-        { style: 'solid', smooth: false, size: 1.5, dashedValue: [2, 2], color: '#2962ff' },
-        { style: 'solid', smooth: false, size: 1.5, dashedValue: [2, 2], color: '#ff9800' },
-        { style: 'solid', smooth: false, size: 1.5, dashedValue: [2, 2], color: '#9c27b0' },
-        { style: 'solid', smooth: false, size: 1.5, dashedValue: [2, 2], color: '#089981' },
-      ],
+      lines: theme.chart.indicatorLines.map((color) => ({
+        style: 'solid' as const,
+        smooth: false,
+        size: 1.5,
+        dashedValue: [2, 2],
+        color,
+      })),
       lastValueMark: {
         show: true,
         text: {
           show: true,
           style: 'fill',
-          color: '#ffffff',
+          color: theme.colors.onAccent,
           size: 11,
-          family: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif',
+          family: fontFamily,
           weight: '600',
           paddingLeft: 5,
           paddingTop: 3,
@@ -170,16 +184,16 @@ function buildTradingViewStyles(visualType: ChartVisualType): DeepPartial<Styles
           show: true,
           showName: true,
           showParams: true,
-          color: '#787b86',
+          color: canvasTone.axisTickText,
           size: 11,
-          family: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif',
+          family: fontFamily,
           weight: 'normal',
         },
         legend: {
           size: 11,
-          family: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif',
+          family: fontFamily,
           weight: 'normal',
-          color: '#787b86',
+          color: canvasTone.axisTickText,
           defaultValue: 'n/a',
         },
       },
@@ -189,20 +203,20 @@ function buildTradingViewStyles(visualType: ChartVisualType): DeepPartial<Styles
       size: 'auto',
       axisLine: {
         show: true,
-        color: '#e0e3eb',
+        color: canvasTone.axisLine,
         size: 1,
       },
       tickLine: {
         show: true,
         size: 1,
         length: 4,
-        color: '#e0e3eb',
+        color: canvasTone.axisLine,
       },
       tickText: {
         show: true,
-        color: '#787b86',
+        color: canvasTone.axisTickText,
         size: 11,
-        family: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif',
+        family: fontFamily,
         weight: 'normal',
         marginStart: 4,
         marginEnd: 4,
@@ -213,20 +227,20 @@ function buildTradingViewStyles(visualType: ChartVisualType): DeepPartial<Styles
       size: 'auto',
       axisLine: {
         show: true,
-        color: '#e0e3eb',
+        color: canvasTone.axisLine,
         size: 1,
       },
       tickLine: {
         show: true,
         size: 1,
         length: 4,
-        color: '#e0e3eb',
+        color: canvasTone.axisLine,
       },
       tickText: {
         show: true,
-        color: '#787b86',
+        color: canvasTone.axisTickText,
         size: 11,
-        family: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif',
+        family: fontFamily,
         weight: 'normal',
         marginStart: 6,
         marginEnd: 6,
@@ -234,9 +248,9 @@ function buildTradingViewStyles(visualType: ChartVisualType): DeepPartial<Styles
     },
     separator: {
       size: 1,
-      color: '#e0e3eb',
+      color: canvasTone.axisLine,
       fill: true,
-      activeBackgroundColor: 'rgba(41, 98, 255, 0.12)',
+      activeBackgroundColor: theme.chart.separatorActiveBg,
     },
     crosshair: {
       show: true,
@@ -247,23 +261,23 @@ function buildTradingViewStyles(visualType: ChartVisualType): DeepPartial<Styles
           style: 'dashed',
           dashedValue: [4, 4],
           size: 1,
-          color: '#9598a1',
+          color: canvasTone.crosshairLine,
         },
         text: {
           show: true,
           style: 'fill',
-          color: '#ffffff',
+          color: canvasTone.crosshairLabelText,
           size: 11,
-          family: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif',
+          family: fontFamily,
           weight: '600',
           borderSize: 0,
-          borderColor: '#131722',
+          borderColor: canvasTone.crosshairLabelBg,
           borderRadius: 2,
           paddingLeft: 6,
           paddingRight: 6,
           paddingTop: 4,
           paddingBottom: 4,
-          backgroundColor: '#131722',
+          backgroundColor: canvasTone.crosshairLabelBg,
         },
       },
       vertical: {
@@ -273,23 +287,23 @@ function buildTradingViewStyles(visualType: ChartVisualType): DeepPartial<Styles
           style: 'dashed',
           dashedValue: [4, 4],
           size: 1,
-          color: '#9598a1',
+          color: canvasTone.crosshairLine,
         },
         text: {
           show: true,
           style: 'fill',
-          color: '#ffffff',
+          color: canvasTone.crosshairLabelText,
           size: 11,
-          family: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif',
+          family: fontFamily,
           weight: '600',
           borderSize: 0,
-          borderColor: '#131722',
+          borderColor: canvasTone.crosshairLabelBg,
           borderRadius: 2,
           paddingLeft: 6,
           paddingRight: 6,
           paddingTop: 4,
           paddingBottom: 4,
-          backgroundColor: '#131722',
+          backgroundColor: canvasTone.crosshairLabelBg,
         },
       },
     },
@@ -297,27 +311,27 @@ function buildTradingViewStyles(visualType: ChartVisualType): DeepPartial<Styles
       line: {
         style: 'solid',
         smooth: false,
-        color: '#2962ff',
+        color: theme.chart.overlayLineColor,
         size: 1.5,
         dashedValue: [2, 2],
       },
       point: {
-        color: '#ffffff',
-        borderColor: '#2962ff',
+        color: colors.canvasBg,
+        borderColor: theme.chart.overlayLineColor,
         borderSize: 1.5,
         radius: 4,
-        activeColor: '#2962ff',
-        activeBorderColor: '#2962ff',
+        activeColor: theme.chart.overlayLineColor,
+        activeBorderColor: theme.chart.overlayLineColor,
         activeBorderSize: 1.5,
         activeRadius: 5,
       },
       text: {
-        color: '#131722',
+        color: canvasTone.overlayText,
         size: 12,
-        family: '-apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, sans-serif',
+        family: fontFamily,
         weight: '500',
-        backgroundColor: 'rgba(255, 255, 255, 0.9)',
-        borderColor: '#2962ff',
+        backgroundColor: canvasTone.overlayTextBg,
+        borderColor: theme.chart.overlayLineColor,
         borderSize: 1,
         borderRadius: 3,
         paddingLeft: 6,
@@ -336,19 +350,21 @@ export class ChartController {
   private currentBars: CandleBar[] = [];
   private activeIndicators = new Map<IndicatorId, { id: string; paneId: string }>();
   private visualType: ChartVisualType = 'candle_solid';
+  private colors: ChartColorSettings;
   private crosshairCallback: ((ev: CrosshairBarEvent) => void) | null = null;
   private drawingsChangeCallback: ((drawings: SavedDrawing[]) => void) | null = null;
   private suppressDrawingEvents = false;
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, initialColors: ChartColorSettings = DEFAULT_CHART_COLORS) {
     this.container = container;
+    this.colors = { ...initialColors };
     this.mount();
   }
 
   private mount(): void {
     const chart = init(this.container, {
       locale: 'en-US',
-      styles: buildTradingViewStyles(this.visualType),
+      styles: buildTradingViewStyles(this.visualType, this.colors),
       hotkey: {
         enabled: false,
       },
@@ -377,9 +393,9 @@ export class ChartController {
               borderStyle: 'solid',
               borderSize: 0,
               borderDashedValue: [2, 2],
-              upColor: UP_VOL_COLOR,
-              downColor: DOWN_VOL_COLOR,
-              noChangeColor: 'rgba(120, 123, 134, 0.35)',
+              upColor: hexToRgba(this.colors.upBody, 0.42),
+              downColor: hexToRgba(this.colors.downBody, 0.42),
+              noChangeColor: getTheme().chart.noChangeVolume,
             },
           ],
         },
@@ -536,11 +552,38 @@ export class ChartController {
 
   setVisualType(type: ChartVisualType): void {
     this.visualType = type;
-    this.chart?.setStyles(buildTradingViewStyles(type));
+    this.chart?.setStyles(buildTradingViewStyles(type, this.colors));
   }
 
   getVisualType(): ChartVisualType {
     return this.visualType;
+  }
+
+  setColors(colors: ChartColorSettings): void {
+    this.colors = { ...colors };
+    if (!this.chart) return;
+    this.chart.setStyles(buildTradingViewStyles(this.visualType, this.colors));
+    this.chart.overrideIndicator({
+      name: 'VOL',
+      paneId: 'vol_pane',
+      styles: {
+        bars: [
+          {
+            style: 'fill',
+            borderStyle: 'solid',
+            borderSize: 0,
+            borderDashedValue: [2, 2],
+            upColor: hexToRgba(this.colors.upBody, 0.42),
+            downColor: hexToRgba(this.colors.downBody, 0.42),
+            noChangeColor: getTheme().chart.noChangeVolume,
+          },
+        ],
+      },
+    });
+  }
+
+  getColors(): ChartColorSettings {
+    return { ...this.colors };
   }
 
   toggleIndicator(name: IndicatorId): boolean {

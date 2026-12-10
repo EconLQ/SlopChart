@@ -3,21 +3,34 @@ import { yahooClient } from './api/yahooClient';
 import { ChartController } from './chart/chartController';
 import { cacheDB } from './db/indexedDb';
 import {
+  DEFAULT_CHART_COLORS,
   DEFAULT_WATCHLIST_SECTIONS,
   TIMEFRAMES,
+  type ChartColorSettings,
   type ChartVisualType,
   type DrawingToolId,
   type IndicatorId,
   type SymbolMeta,
+  type ThemeMode,
   type Timeframe,
   type WatchlistQuote,
   type WatchlistSection,
 } from './types';
+import { ChartColorEditor } from './ui/chartColorEditor';
 import { ChartOverlay } from './ui/chartOverlay';
 import { CommandModal } from './ui/commandModal';
 import { LeftToolbar } from './ui/leftToolbar';
 import { TopToolbar } from './ui/topToolbar';
 import { WatchlistPanel } from './ui/watchlistPanel';
+import { applyCanvasTheme, applyTheme } from './styles/theme';
+import {
+  loadStoredChartColors,
+  loadStoredThemeMode,
+  sanitizeChartColors,
+  sanitizeThemeMode,
+  saveStoredChartColors,
+  saveStoredThemeMode,
+} from './utils/appearance';
 import { formatPercent, formatPrice } from './utils/format';
 import {
   mapTradingViewToken,
@@ -42,33 +55,77 @@ class TradingViewCloneApp {
   private loadingQuoteSymbols = new Set<string>();
   private activeMeta: SymbolMeta | null = null;
   private chartReqSeq = 0;
+  private themeMode: ThemeMode = 'light';
+  private chartColors: ChartColorSettings = { ...DEFAULT_CHART_COLORS };
+  private hadLocalTheme = false;
+  private hadLocalColors = false;
+  private colorSaveTimer: number | null = null;
 
+  private chartStageEl: HTMLElement;
   private chart: ChartController;
   private topToolbar: TopToolbar;
   private leftToolbar: LeftToolbar;
   private chartOverlay: ChartOverlay;
   private watchlistPanel: WatchlistPanel;
+  private colorEditor: ChartColorEditor;
   private commandModal: CommandModal;
 
   constructor() {
     const topToolbarEl = document.getElementById('top-toolbar')!;
     const leftToolbarEl = document.getElementById('left-toolbar')!;
+    this.chartStageEl = document.getElementById('chart-stage')!;
     const chartOverlayEl = document.getElementById('chart-overlay')!;
     const chartCanvasEl = document.getElementById('chart-canvas')!;
     const chartStatusEl = document.getElementById('chart-status')!;
     const watchlistEl = document.getElementById('watchlist-panel')!;
+    const colorEditorRootEl = document.getElementById('color-editor-root')!;
     const modalRootEl = document.getElementById('modal-root')!;
 
-    this.chart = new ChartController(chartCanvasEl);
+    const storedTheme = loadStoredThemeMode();
+    if (storedTheme) {
+      this.themeMode = storedTheme;
+      this.hadLocalTheme = true;
+    }
+
+    const storedColors = loadStoredChartColors();
+    if (storedColors) {
+      this.chartColors = storedColors;
+      this.hadLocalColors = true;
+    }
+
+    this.applyThemeMode(this.themeMode);
+    this.applyCanvasBackground(this.chartColors.canvasBg);
+
+    this.chart = new ChartController(chartCanvasEl, this.chartColors);
     this.chartOverlay = new ChartOverlay(chartOverlayEl, chartStatusEl);
 
     this.topToolbar = new TopToolbar(topToolbarEl, {
-      onOpenSymbolSearch: () => this.commandModal.openSymbolSearch('', 'symbol'),
+      onOpenSymbolSearch: () => {
+        this.colorEditor.close();
+        this.commandModal.openSymbolSearch('', 'symbol');
+      },
       onSelectTimeframe: (tf) => void this.selectTimeframe(tf),
       onSelectVisualType: (type) => this.selectVisualType(type),
       onToggleIndicator: (id) => this.toggleIndicator(id),
+      onToggleColorEditor: () => this.colorEditor.toggle(),
+      onToggleTheme: () => this.toggleTheme(),
+      onOpenMenu: () => this.colorEditor.close(),
       onRefresh: () => void this.loadChart(this.symbol, this.timeframe, true),
       onClearCache: () => void this.clearCache(),
+    });
+
+    this.topToolbar.update({
+      themeMode: this.themeMode,
+      chartColors: this.chartColors,
+      isColorEditorOpen: false,
+    });
+
+    this.colorEditor = new ChartColorEditor(colorEditorRootEl, this.chartColors, {
+      onChange: (colors, commit) => this.updateChartColors(colors, commit),
+      onReset: () => this.updateChartColors({ ...DEFAULT_CHART_COLORS }, true),
+      onOpenChange: (isOpen) => {
+        this.topToolbar.update({ isColorEditorOpen: isOpen });
+      },
     });
 
     this.leftToolbar = new LeftToolbar(leftToolbarEl, {
@@ -113,13 +170,37 @@ class TradingViewCloneApp {
   }
 
   private async bootstrap(): Promise<void> {
-    const [savedSymbol, savedTf, savedSections, savedCollapsed, cachedQuotes] = await Promise.all([
+    const [
+      savedSymbol,
+      savedTf,
+      savedSections,
+      savedCollapsed,
+      savedTheme,
+      savedColors,
+      cachedQuotes,
+    ] = await Promise.all([
       cacheDB.getPref<string>('activeSymbol', 'IWM'),
       cacheDB.getPref<Timeframe>('activeTimeframe', '1D'),
       cacheDB.getPref<WatchlistSection[] | null>('watchlistSections', null),
       cacheDB.getPref<string[]>('collapsedCategories', []),
+      cacheDB.getPref<ThemeMode | null>('themeMode', null),
+      cacheDB.getPref<ChartColorSettings | null>('chartColors', null),
       yahooClient.getCachedQuotesSnapshot(),
     ]);
+
+    if (!this.hadLocalTheme && savedTheme !== null) {
+      this.themeMode = sanitizeThemeMode(savedTheme);
+      this.applyThemeMode(this.themeMode);
+      saveStoredThemeMode(this.themeMode);
+    }
+
+    if (!this.hadLocalColors && savedColors !== null) {
+      this.chartColors = sanitizeChartColors(savedColors);
+      this.applyCanvasBackground(this.chartColors.canvasBg);
+      this.chart.setColors(this.chartColors);
+      this.colorEditor.setColors(this.chartColors);
+      saveStoredChartColors(this.chartColors);
+    }
 
     this.symbol = savedSymbol || 'IWM';
     this.timeframe = TIMEFRAMES.includes(savedTf) ? savedTf : '1D';
@@ -139,6 +220,9 @@ class TradingViewCloneApp {
       timeframe: this.timeframe,
       visualType: this.chart.getVisualType(),
       activeIndicators: this.chart.getActiveIndicators(),
+      themeMode: this.themeMode,
+      chartColors: this.chartColors,
+      isColorEditorOpen: this.colorEditor.isOpen(),
     });
 
     this.watchlistPanel.update({
@@ -168,27 +252,73 @@ class TradingViewCloneApp {
       if (this.commandModal.isOpen() || isEditable) return;
 
       if (e.key === 'Escape') {
+        if (this.colorEditor.isOpen()) {
+          this.colorEditor.close();
+          return;
+        }
         this.leftToolbar.setActiveTool('cursor');
         return;
       }
 
       if (/^[a-zA-Z]$/.test(e.key)) {
         e.preventDefault();
+        this.colorEditor.close();
         this.commandModal.openSymbolSearch(e.key.toUpperCase(), 'symbol');
         return;
       }
 
       if (/^[0-9]$/.test(e.key)) {
         e.preventDefault();
+        this.colorEditor.close();
         this.commandModal.openIntervalChange(e.key, this.timeframe);
         return;
       }
 
       if (e.key === '/') {
         e.preventDefault();
+        this.colorEditor.close();
         this.commandModal.openSymbolSearch('', 'symbol');
       }
     });
+  }
+
+  private applyThemeMode(mode: ThemeMode): void {
+    applyTheme(mode);
+  }
+
+  private applyCanvasBackground(canvasBg: string): void {
+    applyCanvasTheme(this.chartStageEl, canvasBg);
+  }
+
+  private toggleTheme(): void {
+    this.themeMode = this.themeMode === 'dark' ? 'light' : 'dark';
+    this.applyThemeMode(this.themeMode);
+    saveStoredThemeMode(this.themeMode);
+    void cacheDB.setPref('themeMode', this.themeMode);
+    this.topToolbar.update({ themeMode: this.themeMode });
+  }
+
+  private updateChartColors(colors: ChartColorSettings, commit: boolean): void {
+    this.chartColors = sanitizeChartColors(colors);
+    this.applyCanvasBackground(this.chartColors.canvasBg);
+    this.chart.setColors(this.chartColors);
+    this.topToolbar.update({ chartColors: this.chartColors });
+    saveStoredChartColors(this.chartColors);
+
+    if (this.colorSaveTimer !== null) {
+      window.clearTimeout(this.colorSaveTimer);
+      this.colorSaveTimer = null;
+    }
+
+    if (commit) {
+      void cacheDB.setPref('chartColors', this.chartColors);
+    } else {
+      const snapshot = { ...this.chartColors };
+      this.colorSaveTimer = window.setTimeout(() => {
+        this.colorSaveTimer = null;
+        void cacheDB.setPref('chartColors', snapshot);
+      }, 150);
+    }
   }
 
   private async selectSymbol(rawSymbol: string): Promise<void> {
