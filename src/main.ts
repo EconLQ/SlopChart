@@ -38,6 +38,7 @@ import {
 } from './utils/tradingViewParser';
 import {
   isAbortError,
+  requireElement,
   sanitizeStringArray,
   sanitizeSymbol,
   sanitizeTimeframe,
@@ -82,15 +83,15 @@ class TradingViewCloneApp {
   private commandModal: CommandModal;
 
   constructor() {
-    const topToolbarEl = document.getElementById('top-toolbar')!;
-    const leftToolbarEl = document.getElementById('left-toolbar')!;
-    this.chartStageEl = document.getElementById('chart-stage')!;
-    const chartOverlayEl = document.getElementById('chart-overlay')!;
-    const chartCanvasEl = document.getElementById('chart-canvas')!;
-    const chartStatusEl = document.getElementById('chart-status')!;
-    const watchlistEl = document.getElementById('watchlist-panel')!;
-    const colorEditorRootEl = document.getElementById('color-editor-root')!;
-    const modalRootEl = document.getElementById('modal-root')!;
+    const topToolbarEl = requireElement('top-toolbar');
+    const leftToolbarEl = requireElement('left-toolbar');
+    this.chartStageEl = requireElement('chart-stage');
+    const chartOverlayEl = requireElement('chart-overlay');
+    const chartCanvasEl = requireElement('chart-canvas');
+    const chartStatusEl = requireElement('chart-status');
+    const watchlistEl = requireElement('watchlist-panel');
+    const colorEditorRootEl = requireElement('color-editor-root');
+    const modalRootEl = requireElement('modal-root');
 
     const storedTheme = loadStoredThemeMode();
     if (storedTheme) {
@@ -247,7 +248,7 @@ class TradingViewCloneApp {
     window.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-      const target = e.target as HTMLElement | null;
+      const target = e.target instanceof HTMLElement ? e.target : null;
       const isEditable =
         target &&
         (target.tagName === 'INPUT' ||
@@ -423,6 +424,7 @@ class TradingViewCloneApp {
       });
 
       this.quotes.set(series.symbol, {
+        kind: 'ok',
         symbol: series.symbol,
         name: series.meta.name,
         exchange: series.meta.exchange,

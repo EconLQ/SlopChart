@@ -9,6 +9,13 @@ import {
   type Timeframe,
 } from '../types';
 import { escapeHtml } from '../utils/format';
+import { isChartVisualType, isIndicatorId, isTimeframe } from '../utils/validation';
+
+type ToolbarMenu = 'indicators' | 'style' | 'cache';
+
+function isToolbarMenu(value: unknown): value is ToolbarMenu {
+  return value === 'indicators' || value === 'style' || value === 'cache';
+}
 
 export interface TopToolbarCallbacks {
   onOpenSymbolSearch: () => void;
@@ -54,7 +61,7 @@ export class TopToolbar {
   private themeMode: ThemeMode = 'light';
   private chartColors: ChartColorSettings = { ...DEFAULT_CHART_COLORS };
   private isColorEditorOpen = false;
-  private openMenu: 'indicators' | 'style' | 'cache' | null = null;
+  private openMenu: ToolbarMenu | null = null;
   private previewRefs: {
     upBody: SVGElement | null;
     upWick: SVGElement | null;
@@ -68,14 +75,18 @@ export class TopToolbar {
     searches: HTMLElement | null;
     session: HTMLElement | null;
   } | null = null;
+  private rootClickHandler: (e: MouseEvent) => void;
   private docClickHandler: (e: MouseEvent) => void;
 
   constructor(root: HTMLElement, cb: TopToolbarCallbacks) {
     this.root = root;
     this.cb = cb;
 
+    this.rootClickHandler = (e: MouseEvent) => this.handleRootClick(e);
+    this.root.addEventListener('click', this.rootClickHandler);
+
     this.docClickHandler = (e: MouseEvent) => {
-      if (this.openMenu && !this.root.contains(e.target as Node)) {
+      if (this.openMenu && (!(e.target instanceof Node) || !this.root.contains(e.target))) {
         this.openMenu = null;
         this.render();
       }
@@ -432,74 +443,83 @@ export class TopToolbar {
       searches: this.root.querySelector<HTMLElement>('[data-cache-searches]'),
       session: this.root.querySelector<HTMLElement>('[data-cache-session]'),
     };
-
-    this.bindEvents();
   }
 
-  private bindEvents(): void {
-    this.root
-      .querySelector('[data-action="open-search"]')
-      ?.addEventListener('click', () => this.cb.onOpenSymbolSearch());
+  private handleRootClick(e: MouseEvent): void {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-tf]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const tf = btn.dataset.tf as Timeframe;
-        this.cb.onSelectTimeframe(tf);
-      });
-    });
+    const tfBtn = target.closest<HTMLButtonElement>('[data-tf]');
+    if (tfBtn) {
+      const tf = tfBtn.dataset.tf;
+      if (isTimeframe(tf)) this.cb.onSelectTimeframe(tf);
+      return;
+    }
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-menu]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const menu = btn.dataset.menu as 'indicators' | 'style' | 'cache';
+    const menuBtn = target.closest<HTMLButtonElement>('[data-menu]');
+    if (menuBtn) {
+      e.stopPropagation();
+      const menu = menuBtn.dataset.menu;
+      if (isToolbarMenu(menu)) {
         const nextMenu = this.openMenu === menu ? null : menu;
         this.openMenu = nextMenu;
         if (nextMenu) {
           this.cb.onOpenMenu?.();
         }
         this.render();
-      });
-    });
-
-    this.root.querySelector('[data-action="toggle-colors"]')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (this.openMenu) {
-        this.openMenu = null;
-        this.render();
       }
-      this.cb.onToggleColorEditor();
-    });
+      return;
+    }
 
-    this.root.querySelector('[data-action="toggle-theme"]')?.addEventListener('click', () => {
-      this.cb.onToggleTheme();
-    });
-
-    this.root.querySelectorAll<HTMLButtonElement>('[data-visual]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const visual = btn.dataset.visual as ChartVisualType;
+    const visualBtn = target.closest<HTMLButtonElement>('[data-visual]');
+    if (visualBtn) {
+      const visual = visualBtn.dataset.visual;
+      if (isChartVisualType(visual)) {
         this.openMenu = null;
         this.cb.onSelectVisualType(visual);
-      });
-    });
+      }
+      return;
+    }
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-indicator]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const ind = btn.dataset.indicator as IndicatorId;
+    const indBtn = target.closest<HTMLButtonElement>('[data-indicator]');
+    if (indBtn) {
+      const ind = indBtn.dataset.indicator;
+      if (isIndicatorId(ind)) {
         this.cb.onToggleIndicator(ind);
-      });
-    });
+      }
+      return;
+    }
 
-    this.root.querySelector('[data-action="refresh"]')?.addEventListener('click', () => {
-      this.cb.onRefresh();
-    });
+    const actionBtn = target.closest<HTMLButtonElement>('[data-action]');
+    if (!actionBtn) return;
 
-    this.root.querySelector('[data-action="clear-cache"]')?.addEventListener('click', () => {
-      this.openMenu = null;
-      this.cb.onClearCache();
-    });
+    switch (actionBtn.dataset.action) {
+      case 'open-search':
+        this.cb.onOpenSymbolSearch();
+        break;
+      case 'toggle-colors':
+        e.stopPropagation();
+        if (this.openMenu) {
+          this.openMenu = null;
+          this.render();
+        }
+        this.cb.onToggleColorEditor();
+        break;
+      case 'toggle-theme':
+        this.cb.onToggleTheme();
+        break;
+      case 'refresh':
+        this.cb.onRefresh();
+        break;
+      case 'clear-cache':
+        this.openMenu = null;
+        this.cb.onClearCache();
+        break;
+    }
   }
 
   destroy(): void {
+    this.root.removeEventListener('click', this.rootClickHandler);
     document.removeEventListener('click', this.docClickHandler);
   }
 }

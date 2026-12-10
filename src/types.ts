@@ -63,14 +63,14 @@ export const TIMEFRAME_CONFIGS: Record<Timeframe, TimeframeConfig> = {
   },
 };
 
-export interface CandleBar {
+export type CandleBar = {
   timestamp: number;
   open: number;
   high: number;
   low: number;
   close: number;
   volume: number;
-}
+};
 
 export interface SymbolMeta {
   symbol: string;
@@ -100,7 +100,8 @@ export interface ChartSeriesData {
   fromCache: boolean;
 }
 
-export interface WatchlistQuote {
+export interface WatchlistQuoteOk {
+  kind: 'ok';
   symbol: string;
   name: string;
   exchange: string;
@@ -114,8 +115,17 @@ export interface WatchlistQuote {
   priceHint: number;
   fetchedAt: number;
   fromCache?: boolean;
-  error?: string;
 }
+
+export interface WatchlistQuoteError {
+  kind: 'error';
+  symbol: string;
+  error: string;
+  fetchedAt: number;
+  fromCache?: boolean;
+}
+
+export type WatchlistQuote = WatchlistQuoteOk | WatchlistQuoteError;
 
 export interface SymbolSearchItem {
   symbol: string;

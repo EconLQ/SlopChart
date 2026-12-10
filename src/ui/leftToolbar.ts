@@ -1,4 +1,5 @@
 import type { DrawingToolId } from '../types';
+import { isDrawingToolId } from '../utils/validation';
 
 export interface LeftToolbarCallbacks {
   onSelectTool: (tool: DrawingToolId) => void;
@@ -87,16 +88,44 @@ export class LeftToolbar {
   private root: HTMLElement;
   private cb: LeftToolbarCallbacks;
   private activeTool: DrawingToolId = 'cursor';
+  private clickHandler: (e: MouseEvent) => void;
 
   constructor(root: HTMLElement, cb: LeftToolbarCallbacks) {
     this.root = root;
     this.cb = cb;
+    this.clickHandler = (e: MouseEvent) => this.handleClick(e);
+    this.root.addEventListener('click', this.clickHandler);
     this.render();
   }
 
   setActiveTool(tool: DrawingToolId): void {
+    if (this.activeTool === tool) return;
     this.activeTool = tool;
     this.render();
+  }
+
+  private handleClick(e: MouseEvent): void {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+
+    const toolBtn = target.closest<HTMLButtonElement>('[data-tool]');
+    if (toolBtn) {
+      const tool = toolBtn.dataset.tool;
+      if (isDrawingToolId(tool)) {
+        this.activeTool = tool;
+        this.render();
+        this.cb.onSelectTool(tool);
+      }
+      return;
+    }
+
+    const actionBtn = target.closest<HTMLButtonElement>('[data-action]');
+    if (!actionBtn) return;
+    if (actionBtn.dataset.action === 'reset-zoom') {
+      this.cb.onResetZoom();
+    } else if (actionBtn.dataset.action === 'clear-drawings') {
+      this.cb.onClearDrawings();
+    }
   }
 
   private render(): void {
@@ -132,22 +161,9 @@ export class LeftToolbar {
         </button>
       </div>
     `;
+  }
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const tool = btn.dataset.tool as DrawingToolId;
-        this.activeTool = tool;
-        this.render();
-        this.cb.onSelectTool(tool);
-      });
-    });
-
-    this.root.querySelector('[data-action="reset-zoom"]')?.addEventListener('click', () => {
-      this.cb.onResetZoom();
-    });
-
-    this.root.querySelector('[data-action="clear-drawings"]')?.addEventListener('click', () => {
-      this.cb.onClearDrawings();
-    });
+  destroy(): void {
+    this.root.removeEventListener('click', this.clickHandler);
   }
 }

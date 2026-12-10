@@ -6,7 +6,7 @@ import {
   type Timeframe,
 } from '../types';
 import { escapeHtml } from '../utils/format';
-import { isAbortError } from '../utils/validation';
+import { isAbortError, isTimeframe } from '../utils/validation';
 
 export type ModalMode = 'symbol' | 'watchlist-add' | 'interval';
 
@@ -79,10 +79,44 @@ export class CommandModal {
   private searchTimer: number | null = null;
   private searchAbortController: AbortController | null = null;
   private searchSeq = 0;
+  private rootClickHandler: (e: MouseEvent) => void;
 
   constructor(root: HTMLElement, cb: CommandModalCallbacks) {
     this.root = root;
     this.cb = cb;
+    this.rootClickHandler = (e: MouseEvent) => this.handleRootClick(e);
+    this.root.addEventListener('click', this.rootClickHandler);
+  }
+
+  private handleRootClick(e: MouseEvent): void {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+
+    if (target.closest('[data-action="close"]')) {
+      this.close();
+      return;
+    }
+
+    const symBtn = target.closest<HTMLButtonElement>('[data-sym]');
+    if (symBtn) {
+      const sym = symBtn.dataset.sym;
+      if (sym) this.commitSymbol(sym);
+      return;
+    }
+
+    const tfBtn = target.closest<HTMLButtonElement>('[data-tf]');
+    if (tfBtn) {
+      const tf = tfBtn.dataset.tf;
+      if (isTimeframe(tf)) {
+        this.close();
+        this.cb.onSelectTimeframe(tf);
+      }
+    }
+  }
+
+  destroy(): void {
+    this.close();
+    this.root.removeEventListener('click', this.rootClickHandler);
   }
 
   isOpen(): boolean {
@@ -242,7 +276,6 @@ export class CommandModal {
     `;
 
     this.updateResultsList();
-    this.bindCommonEvents();
 
     const input = this.root.querySelector<HTMLInputElement>('.cmd-input');
     input?.addEventListener('input', () => {
@@ -340,13 +373,6 @@ export class CommandModal {
     container.innerHTML =
       rows + directRow ||
       `<div class="cmd-empty">No matching tickers. Press Enter to query "${escapeHtml(typed)}" directly.</div>`;
-
-    container.querySelectorAll<HTMLButtonElement>('[data-sym]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const sym = btn.dataset.sym;
-        if (sym) this.commitSymbol(sym);
-      });
-    });
   }
 
   private commitSymbol(symbol: string): void {
@@ -395,7 +421,6 @@ export class CommandModal {
     `;
 
     this.updateIntervalPreview();
-    this.bindCommonEvents();
 
     const input = this.root.querySelector<HTMLInputElement>('.cmd-input');
     input?.addEventListener('input', () => {
@@ -456,20 +481,6 @@ export class CommandModal {
           >${tf}</button>
         `
       ).join('');
-
-      pillsEl.querySelectorAll<HTMLButtonElement>('[data-tf]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const tf = btn.dataset.tf as Timeframe;
-          this.close();
-          this.cb.onSelectTimeframe(tf);
-        });
-      });
     }
-  }
-
-  private bindCommonEvents(): void {
-    this.root.querySelectorAll('[data-action="close"]').forEach((el) => {
-      el.addEventListener('click', () => this.close());
-    });
   }
 }

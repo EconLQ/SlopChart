@@ -1,11 +1,58 @@
 import {
   TIMEFRAMES,
+  type ChartColorSettings,
+  type ChartVisualType,
+  type DrawingToolId,
+  type IndicatorId,
   type SavedDrawing,
   type SavedDrawingPoint,
   type Timeframe,
   type WatchlistEntry,
   type WatchlistSection,
 } from '../types';
+
+const CHART_VISUAL_TYPES: ReadonlySet<string> = new Set<ChartVisualType>([
+  'candle_solid',
+  'candle_stroke',
+  'area',
+]);
+
+const INDICATOR_IDS: ReadonlySet<string> = new Set<IndicatorId>([
+  'EMA',
+  'MA',
+  'BOLL',
+  'RSI',
+  'MACD',
+]);
+
+const DRAWING_TOOL_IDS: ReadonlySet<string> = new Set<DrawingToolId>([
+  'cursor',
+  'segment',
+  'horizontalStraightLine',
+  'rayLine',
+  'priceLine',
+  'parallelStraightLine',
+  'fibonacciLine',
+  'simpleAnnotation',
+]);
+
+const COLOR_KEYS: ReadonlySet<string> = new Set<keyof ChartColorSettings>([
+  'canvasBg',
+  'upBody',
+  'downBody',
+  'upBorder',
+  'downBorder',
+  'upWick',
+  'downWick',
+]);
+
+export function requireElement(id: string): HTMLElement {
+  const el = document.getElementById(id);
+  if (!el) {
+    throw new Error(`Missing required DOM element "#${id}"`);
+  }
+  return el;
+}
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -28,6 +75,22 @@ export function isAbortError(err: unknown): boolean {
 
 export function isTimeframe(value: unknown): value is Timeframe {
   return typeof value === 'string' && (TIMEFRAMES as readonly string[]).includes(value);
+}
+
+export function isChartVisualType(value: unknown): value is ChartVisualType {
+  return typeof value === 'string' && CHART_VISUAL_TYPES.has(value);
+}
+
+export function isIndicatorId(value: unknown): value is IndicatorId {
+  return typeof value === 'string' && INDICATOR_IDS.has(value);
+}
+
+export function isDrawingToolId(value: unknown): value is DrawingToolId {
+  return typeof value === 'string' && DRAWING_TOOL_IDS.has(value);
+}
+
+export function isColorKey(value: unknown): value is keyof ChartColorSettings {
+  return typeof value === 'string' && COLOR_KEYS.has(value);
 }
 
 export function sanitizeSymbol(raw: unknown, fallback: string): string {

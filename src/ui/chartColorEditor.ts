@@ -1,5 +1,6 @@
 import { DEFAULT_CHART_COLORS, type ChartColorSettings } from '../types';
 import { isValidHexInput, normalizeHexColor } from '../utils/appearance';
+import { isColorKey } from '../utils/validation';
 
 type ColorKey = keyof ChartColorSettings;
 
@@ -56,7 +57,7 @@ export class ChartColorEditor {
 
     this.docClickHandler = (e: MouseEvent) => {
       if (!this.openState) return;
-      const target = e.target as HTMLElement | null;
+      const target = e.target instanceof Element ? e.target : null;
       if (!target) return;
       if (this.root.contains(target)) return;
       if (target.closest('[data-action="toggle-colors"]')) return;
@@ -199,7 +200,8 @@ export class ChartColorEditor {
     });
 
     this.root.querySelectorAll<HTMLInputElement>('[data-color-key]').forEach((input) => {
-      const key = input.dataset.colorKey as ColorKey;
+      const key = input.dataset.colorKey;
+      if (!isColorKey(key)) return;
       input.addEventListener('input', () => {
         this.applyKeyChange(key, input.value, false, 'color');
       });
@@ -209,7 +211,8 @@ export class ChartColorEditor {
     });
 
     this.root.querySelectorAll<HTMLInputElement>('[data-hex-key]').forEach((input) => {
-      const key = input.dataset.hexKey as ColorKey;
+      const key = input.dataset.hexKey;
+      if (!isColorKey(key)) return;
       input.addEventListener('input', () => {
         if (isValidHexInput(input.value)) {
           this.applyKeyChange(key, input.value, false, 'hex');

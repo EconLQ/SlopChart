@@ -69,10 +69,16 @@ export class WatchlistPanel {
   private observer: IntersectionObserver | null = null;
   private visibleSymbols = new Set<string>();
   private dwellTimer: number | null = null;
+  private rootClickHandler: (e: MouseEvent) => void;
+  private rootChangeHandler: (e: Event) => void;
 
   constructor(root: HTMLElement, cb: WatchlistCallbacks) {
     this.root = root;
     this.cb = cb;
+    this.rootClickHandler = (e: MouseEvent) => this.handleRootClick(e);
+    this.rootChangeHandler = (e: Event) => this.handleRootChange(e);
+    this.root.addEventListener('click', this.rootClickHandler);
+    this.root.addEventListener('change', this.rootChangeHandler);
     this.render();
   }
 
@@ -145,18 +151,18 @@ export class WatchlistPanel {
   private renderEntryRow(entry: WatchlistEntry, sectionIdx: number): string {
     const q = this.quotes.get(entry.symbol);
     const isActive = entry.symbol === this.activeSymbol;
-    const hasData = q && Number.isFinite(q.lastPrice);
-    const isUp = hasData ? q.changePercent >= 0 : true;
-    const chgClass = !hasData ? 'val-muted' : isUp ? 'val-up' : 'val-down';
-    const priceText = hasData
-      ? formatPrice(q.lastPrice, q.priceHint)
-      : q?.error
+    const okQuote = q?.kind === 'ok' ? q : null;
+    const isUp = okQuote ? okQuote.changePercent >= 0 : true;
+    const chgClass = !okQuote ? 'val-muted' : isUp ? 'val-up' : 'val-down';
+    const priceText = okQuote
+      ? formatPrice(okQuote.lastPrice, okQuote.priceHint)
+      : q?.kind === 'error'
         ? 'N/A'
         : '—';
-    const pctText = hasData ? formatPercent(q.changePercent) : '—';
+    const pctText = okQuote ? formatPercent(okQuote.changePercent) : '—';
     const shortLetter = entry.displaySymbol.replace(/^\^/, '').slice(0, 1) || 'S';
 
-    const titleParts = [q?.name || entry.displaySymbol];
+    const titleParts = [okQuote?.name || entry.displaySymbol];
     if (entry.sourceRaw && entry.sourceRaw !== entry.symbol) {
       titleParts.push(`${entry.sourceRaw} → ${entry.symbol}`);
     } else if (entry.displaySymbol !== entry.symbol) {
@@ -318,7 +324,6 @@ export class WatchlistPanel {
     }
 
     this.cacheRowRefs();
-    this.bindEvents();
     this.setupVisibilityObserver();
   }
 
@@ -352,22 +357,20 @@ export class WatchlistPanel {
   }
 
   private patchSingleRow(ref: RowDomRefs, q: WatchlistQuote): void {
-    const hasData = Number.isFinite(q.lastPrice);
-    const isUp = hasData ? q.changePercent >= 0 : true;
+    const okQuote = q.kind === 'ok' ? q : null;
+    const isUp = okQuote ? okQuote.changePercent >= 0 : true;
 
     if (ref.priceEl) {
-      ref.priceEl.textContent = hasData
-        ? formatPrice(q.lastPrice, q.priceHint)
-        : q.error
-          ? 'N/A'
-          : '—';
+      ref.priceEl.textContent = okQuote
+        ? formatPrice(okQuote.lastPrice, okQuote.priceHint)
+        : 'N/A';
     }
     if (ref.chgCell) {
       ref.chgCell.classList.remove('val-up', 'val-down', 'val-muted');
-      ref.chgCell.classList.add(!hasData ? 'val-muted' : isUp ? 'val-up' : 'val-down');
+      ref.chgCell.classList.add(!okQuote ? 'val-muted' : isUp ? 'val-up' : 'val-down');
     }
     if (ref.chgText) {
-      ref.chgText.textContent = hasData ? formatPercent(q.changePercent) : '—';
+      ref.chgText.textContent = okQuote ? formatPercent(okQuote.changePercent) : '—';
     }
   }
 
@@ -438,7 +441,8 @@ export class WatchlistPanel {
       (entries) => {
         let changed = false;
         for (const entry of entries) {
-          const sym = (entry.target as HTMLElement).dataset.symbol;
+          if (!(entry.target instanceof HTMLElement)) continue;
+          const sym = entry.target.dataset.symbol;
           if (!sym) continue;
           if (entry.isIntersecting) {
             if (!this.visibleSymbols.has(sym)) {
@@ -469,6 +473,8 @@ export class WatchlistPanel {
   }
 
   destroy(): void {
+    this.root.removeEventListener('click', this.rootClickHandler);
+    this.root.removeEventListener('change', this.rootChangeHandler);
     this.observer?.disconnect();
     this.observer = null;
     if (this.dwellTimer !== null) {
@@ -480,7 +486,8 @@ export class WatchlistPanel {
 
   private renderDetailsCard(): string {
     const meta = this.activeMeta;
-    const fallbackQuote = this.quotes.get(this.activeSymbol);
+    const rawFallback = this.quotes.get(this.activeSymbol);
+    const fallbackQuote = rawFallback?.kind === 'ok' ? rawFallback : undefined;
     const symbol = meta?.symbol || fallbackQuote?.symbol || this.activeSymbol;
     const name = meta?.name || fallbackQuote?.name || symbol;
     const exchange = meta?.exchange || fallbackQuote?.exchange || '';
@@ -571,61 +578,66 @@ export class WatchlistPanel {
     `;
   }
 
-  private bindEvents(): void {
-    const fileInput = this.root.querySelector<HTMLInputElement>('#wl-txt-upload');
+  private handleRootClick(e: MouseEvent): void {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
 
-    this.root.querySelector('[data-action="upload-txt"]')?.addEventListener('click', () => {
-      if (!fileInput) return;
-      fileInput.value = '';
-      fileInput.click();
-    });
-
-    fileInput?.addEventListener('change', () => {
-      const file = fileInput.files?.[0];
-      if (file) {
-        this.cb.onImportTxtFile(file);
+    const removeBtn = target.closest<HTMLButtonElement>('[data-remove-sym]');
+    if (removeBtn) {
+      e.stopPropagation();
+      const secIdx = Number(removeBtn.dataset.removeSec);
+      const sym = removeBtn.dataset.removeSym;
+      const disp = removeBtn.dataset.removeDisplay;
+      if (!Number.isNaN(secIdx) && sym && disp) {
+        this.cb.onRemoveEntry(secIdx, sym, disp);
       }
-    });
+      return;
+    }
 
-    this.root.querySelector('[data-action="add-symbol"]')?.addEventListener('click', () => {
-      this.cb.onAddClick();
-    });
-
-    this.root.querySelector('[data-action="refresh-quotes"]')?.addEventListener('click', () => {
-      this.cb.onRefreshVisibleQuotes(this.getVisibleSymbols());
-    });
-
-    this.root.querySelector('[data-action="dismiss-notice"]')?.addEventListener('click', () => {
-      this.notice = null;
-      this.render();
-    });
-
-    this.root.querySelectorAll<HTMLTableRowElement>('.wl-cat-row').forEach((row) => {
-      row.addEventListener('click', () => {
-        const cat = row.dataset.category;
-        if (cat) this.cb.onToggleCategory(cat);
-      });
-    });
-
-    this.root.querySelectorAll<HTMLTableRowElement>('.wl-row').forEach((row) => {
-      row.addEventListener('click', (e) => {
-        const target = e.target as HTMLElement;
-        if (target.closest('[data-remove-sym]')) return;
-        const sym = row.dataset.symbol;
-        if (sym) this.cb.onSelectSymbol(sym);
-      });
-    });
-
-    this.root.querySelectorAll<HTMLButtonElement>('[data-remove-sym]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const secIdx = Number(btn.dataset.removeSec);
-        const sym = btn.dataset.removeSym;
-        const disp = btn.dataset.removeDisplay;
-        if (!Number.isNaN(secIdx) && sym && disp) {
-          this.cb.onRemoveEntry(secIdx, sym, disp);
+    const actionBtn = target.closest<HTMLButtonElement>('[data-action]');
+    if (actionBtn) {
+      switch (actionBtn.dataset.action) {
+        case 'upload-txt': {
+          const fileInput = this.root.querySelector<HTMLInputElement>('#wl-txt-upload');
+          if (!fileInput) return;
+          fileInput.value = '';
+          fileInput.click();
+          break;
         }
-      });
-    });
+        case 'add-symbol':
+          this.cb.onAddClick();
+          break;
+        case 'refresh-quotes':
+          this.cb.onRefreshVisibleQuotes(this.getVisibleSymbols());
+          break;
+        case 'dismiss-notice':
+          this.notice = null;
+          this.render();
+          break;
+      }
+      return;
+    }
+
+    const catRow = target.closest<HTMLTableRowElement>('.wl-cat-row');
+    if (catRow) {
+      const cat = catRow.dataset.category;
+      if (cat) this.cb.onToggleCategory(cat);
+      return;
+    }
+
+    const itemRow = target.closest<HTMLTableRowElement>('.wl-row');
+    if (itemRow) {
+      const sym = itemRow.dataset.symbol;
+      if (sym) this.cb.onSelectSymbol(sym);
+    }
+  }
+
+  private handleRootChange(e: Event): void {
+    const target = e.target;
+    if (!(target instanceof HTMLInputElement) || target.id !== 'wl-txt-upload') return;
+    const file = target.files?.[0];
+    if (file) {
+      this.cb.onImportTxtFile(file);
+    }
   }
 }

@@ -371,6 +371,7 @@ class YahooFinanceClient {
 
         // Also update the quote cache with fresh metadata keyed by requested symbol.
         const quote: WatchlistQuote = {
+          kind: 'ok',
           symbol,
           name: parsed.meta.name,
           exchange: parsed.meta.exchange,
@@ -478,6 +479,7 @@ class YahooFinanceClient {
         const rawResult = await this.fetchYahooChart(symbol, '1d', '5d');
         const { meta } = this.parseYahooResult(rawResult);
         const quote: WatchlistQuote = {
+          kind: 'ok',
           symbol,
           name: meta.name,
           exchange: meta.exchange,
@@ -496,18 +498,12 @@ class YahooFinanceClient {
         this.notifyStats();
         return quote;
       } catch (err) {
-        if (cached && !cached.quote.error) {
+        if (cached && cached.quote.kind === 'ok') {
           return { ...cached.quote, symbol, fromCache: true };
         }
         const errorQuote: WatchlistQuote = {
+          kind: 'error',
           symbol,
-          name: symbol,
-          exchange: '',
-          currency: 'USD',
-          lastPrice: Number.NaN,
-          change: Number.NaN,
-          changePercent: Number.NaN,
-          priceHint: 2,
           fetchedAt: Date.now(),
           error: err instanceof Error ? err.message : 'Failed to load',
         };
