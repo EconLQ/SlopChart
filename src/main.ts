@@ -60,6 +60,10 @@ class TradingViewCloneApp {
   private hadLocalTheme = false;
   private hadLocalColors = false;
   private colorSaveTimer: number | null = null;
+  private colorRafId: number | null = null;
+  private statsRefreshTimer: number | null = null;
+  private statsRefreshInFlight = false;
+  private statsRefreshPending = false;
 
   private chartStageEl: HTMLElement;
   private chart: ChartController;
@@ -162,7 +166,7 @@ class TradingViewCloneApp {
     });
 
     yahooClient.onStatsChange(() => {
-      void this.refreshCacheStats();
+      this.scheduleCacheStatsRefresh();
     });
 
     this.bindGlobalKeyboard();
@@ -235,6 +239,7 @@ class TradingViewCloneApp {
 
     await this.refreshCacheStats();
     void this.loadChart(this.symbol, this.timeframe, false);
+    void yahooClient.pruneExpiredCache();
   }
 
   private bindGlobalKeyboard(): void {
@@ -301,9 +306,20 @@ class TradingViewCloneApp {
   private updateChartColors(colors: ChartColorSettings, commit: boolean): void {
     this.chartColors = sanitizeChartColors(colors);
     this.applyCanvasBackground(this.chartColors.canvasBg);
-    this.chart.setColors(this.chartColors);
     this.topToolbar.update({ chartColors: this.chartColors });
-    saveStoredChartColors(this.chartColors);
+
+    if (commit) {
+      if (this.colorRafId !== null) {
+        window.cancelAnimationFrame(this.colorRafId);
+        this.colorRafId = null;
+      }
+      this.chart.setColors(this.chartColors);
+    } else if (this.colorRafId === null) {
+      this.colorRafId = window.requestAnimationFrame(() => {
+        this.colorRafId = null;
+        this.chart.setColors(this.chartColors);
+      });
+    }
 
     if (this.colorSaveTimer !== null) {
       window.clearTimeout(this.colorSaveTimer);
@@ -311,11 +327,13 @@ class TradingViewCloneApp {
     }
 
     if (commit) {
+      saveStoredChartColors(this.chartColors);
       void cacheDB.setPref('chartColors', this.chartColors);
     } else {
       const snapshot = { ...this.chartColors };
       this.colorSaveTimer = window.setTimeout(() => {
         this.colorSaveTimer = null;
+        saveStoredChartColors(snapshot);
         void cacheDB.setPref('chartColors', snapshot);
       }, 150);
     }
@@ -425,6 +443,7 @@ class TradingViewCloneApp {
         activeSymbol: series.symbol,
         activeMeta: series.meta,
         quotes: this.quotes,
+        updatedQuoteSymbols: [series.symbol],
       });
 
       document.title = `${series.symbol} ${formatPrice(series.meta.regularMarketPrice, series.meta.priceHint)} (${formatPercent(series.meta.changePercent)}) · ${timeframe} — ChartView`;
@@ -470,11 +489,16 @@ class TradingViewCloneApp {
         const results = await Promise.all(
           batch.map((sym) => yahooClient.getQuote(sym, { forceRefresh }))
         );
+        const updatedSymbols: string[] = [];
         for (const quote of results) {
           this.quotes.set(quote.symbol, quote);
           this.freshQuoteSymbols.add(quote.symbol);
+          updatedSymbols.push(quote.symbol);
         }
-        this.watchlistPanel.update({ quotes: this.quotes });
+        this.watchlistPanel.update({
+          quotes: this.quotes,
+          updatedQuoteSymbols: updatedSymbols,
+        });
       }
     } finally {
       for (const sym of toFetch) {
@@ -581,9 +605,30 @@ class TradingViewCloneApp {
     this.watchlistPanel.update({ sections: this.watchlistSections });
   }
 
+  private scheduleCacheStatsRefresh(): void {
+    if (this.statsRefreshTimer !== null) return;
+    this.statsRefreshTimer = window.setTimeout(() => {
+      this.statsRefreshTimer = null;
+      void this.refreshCacheStats();
+    }, 60);
+  }
+
   private async refreshCacheStats(): Promise<void> {
-    const stats = await yahooClient.getCacheStats();
-    this.topToolbar.update({ cacheStats: stats });
+    if (this.statsRefreshInFlight) {
+      this.statsRefreshPending = true;
+      return;
+    }
+    this.statsRefreshInFlight = true;
+    try {
+      const stats = await yahooClient.getCacheStats();
+      this.topToolbar.update({ cacheStats: stats });
+    } finally {
+      this.statsRefreshInFlight = false;
+      if (this.statsRefreshPending) {
+        this.statsRefreshPending = false;
+        this.scheduleCacheStatsRefresh();
+      }
+    }
   }
 
   private async clearCache(): Promise<void> {

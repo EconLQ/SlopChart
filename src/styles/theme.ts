@@ -93,6 +93,9 @@ export function applyTheme(mode: ThemeMode): ApplicationTheme {
 export function applyCanvasTheme(stageEl: HTMLElement, canvasBg: string): CanvasToneTokens {
   const tone = getCanvasTone(canvasBg);
   document.documentElement.style.setProperty('--chart-canvas-bg', canvasBg);
+  if (stageEl.dataset.canvasTone === tone.tone) {
+    return tone;
+  }
   stageEl.dataset.canvasTone = tone.tone;
   stageEl.style.setProperty('--canvas-text-primary', tone.textPrimary);
   stageEl.style.setProperty('--canvas-text-secondary', tone.textSecondary);

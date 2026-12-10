@@ -86,6 +86,7 @@ class YahooFinanceClient {
   private sessionHits = 0;
   private sessionMisses = 0;
   private statsListeners = new Set<() => void>();
+  private statsNotifyQueued = false;
 
   onStatsChange(listener: () => void): () => void {
     this.statsListeners.add(listener);
@@ -93,9 +94,22 @@ class YahooFinanceClient {
   }
 
   private notifyStats(): void {
-    for (const listener of this.statsListeners) {
-      listener();
+    if (this.statsNotifyQueued) return;
+    this.statsNotifyQueued = true;
+    queueMicrotask(() => {
+      this.statsNotifyQueued = false;
+      for (const listener of this.statsListeners) {
+        listener();
+      }
+    });
+  }
+
+  async pruneExpiredCache(): Promise<number> {
+    const deleted = await cacheDB.pruneExpired();
+    if (deleted > 0) {
+      this.notifyStats();
     }
+    return deleted;
   }
 
   async getCacheStats(): Promise<CacheStats> {
@@ -255,7 +269,7 @@ class YahooFinanceClient {
   ): Promise<ChartSeriesData> {
     const symbol = rawSymbol.trim().toUpperCase();
     const config = TIMEFRAME_CONFIGS[timeframe];
-    const cacheKey = `${symbol}::${timeframe}`;
+    const cacheKey = cacheDB.candleKey(symbol, timeframe);
 
     const cached = await cacheDB.getCandles(symbol, timeframe);
     const now = Date.now();
@@ -300,8 +314,6 @@ class YahooFinanceClient {
           throw new Error(`No candlestick bars returned for "${symbol}"`);
         }
 
-        await cacheDB.setCandles(symbol, timeframe, parsed.meta, bars, config.ttlMs);
-
         // Also update the quote cache with fresh metadata keyed by requested symbol.
         const quote: WatchlistQuote = {
           symbol,
@@ -318,7 +330,10 @@ class YahooFinanceClient {
           fetchedAt: Date.now(),
           fromCache: false,
         };
-        await cacheDB.setQuote(quote, QUOTE_TTL_MS);
+        await Promise.all([
+          cacheDB.setCandles(symbol, timeframe, parsed.meta, bars, config.ttlMs),
+          cacheDB.setQuote(quote, QUOTE_TTL_MS),
+        ]);
 
         this.notifyStats();
 

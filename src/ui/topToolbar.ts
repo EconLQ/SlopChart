@@ -55,6 +55,19 @@ export class TopToolbar {
   private chartColors: ChartColorSettings = { ...DEFAULT_CHART_COLORS };
   private isColorEditorOpen = false;
   private openMenu: 'indicators' | 'style' | 'cache' | null = null;
+  private previewRefs: {
+    upBody: SVGElement | null;
+    upWick: SVGElement | null;
+    downBody: SVGElement | null;
+    downWick: SVGElement | null;
+  } | null = null;
+  private cacheRefs: {
+    totalLabel: HTMLElement | null;
+    candles: HTMLElement | null;
+    quotes: HTMLElement | null;
+    searches: HTMLElement | null;
+    session: HTMLElement | null;
+  } | null = null;
   private docClickHandler: (e: MouseEvent) => void;
 
   constructor(root: HTMLElement, cb: TopToolbarCallbacks) {
@@ -93,6 +106,17 @@ export class TopToolbar {
       state.themeMode === undefined &&
       state.isColorEditorOpen === undefined;
 
+    const onlyCacheStatsChanged =
+      state.cacheStats !== undefined &&
+      state.symbol === undefined &&
+      state.timeframe === undefined &&
+      state.visualType === undefined &&
+      state.activeIndicators === undefined &&
+      state.isLoading === undefined &&
+      state.themeMode === undefined &&
+      state.chartColors === undefined &&
+      state.isColorEditorOpen === undefined;
+
     if (state.symbol !== undefined) this.symbol = state.symbol;
     if (state.timeframe !== undefined) this.timeframe = state.timeframe;
     if (state.visualType !== undefined) this.visualType = state.visualType;
@@ -110,27 +134,48 @@ export class TopToolbar {
       return;
     }
 
+    if (onlyCacheStatsChanged) {
+      this.patchCacheStats();
+      return;
+    }
+
     this.render();
   }
 
   private patchColorPreview(): void {
-    const upBody = this.root.querySelector<SVGElement>('[data-preview="up-body"]');
-    const upWick = this.root.querySelector<SVGElement>('[data-preview="up-wick"]');
-    const downBody = this.root.querySelector<SVGElement>('[data-preview="down-body"]');
-    const downWick = this.root.querySelector<SVGElement>('[data-preview="down-wick"]');
-    if (upBody) {
-      upBody.setAttribute('fill', this.chartColors.upBody);
-      upBody.setAttribute('stroke', this.chartColors.upBorder);
+    const refs = this.previewRefs;
+    if (!refs) return;
+    if (refs.upBody) {
+      refs.upBody.setAttribute('fill', this.chartColors.upBody);
+      refs.upBody.setAttribute('stroke', this.chartColors.upBorder);
     }
-    if (upWick) {
-      upWick.setAttribute('stroke', this.chartColors.upWick);
+    if (refs.upWick) {
+      refs.upWick.setAttribute('stroke', this.chartColors.upWick);
     }
-    if (downBody) {
-      downBody.setAttribute('fill', this.chartColors.downBody);
-      downBody.setAttribute('stroke', this.chartColors.downBorder);
+    if (refs.downBody) {
+      refs.downBody.setAttribute('fill', this.chartColors.downBody);
+      refs.downBody.setAttribute('stroke', this.chartColors.downBorder);
     }
-    if (downWick) {
-      downWick.setAttribute('stroke', this.chartColors.downWick);
+    if (refs.downWick) {
+      refs.downWick.setAttribute('stroke', this.chartColors.downWick);
+    }
+  }
+
+  private patchCacheStats(): void {
+    const refs = this.cacheRefs;
+    if (!refs) return;
+    const totalCached =
+      this.cacheStats.candleEntries +
+      this.cacheStats.quoteEntries +
+      this.cacheStats.searchEntries;
+    if (refs.totalLabel) {
+      refs.totalLabel.textContent = `IDB Cache (${totalCached})`;
+    }
+    if (refs.candles) refs.candles.textContent = String(this.cacheStats.candleEntries);
+    if (refs.quotes) refs.quotes.textContent = String(this.cacheStats.quoteEntries);
+    if (refs.searches) refs.searches.textContent = String(this.cacheStats.searchEntries);
+    if (refs.session) {
+      refs.session.textContent = `${this.cacheStats.sessionHits} / ${this.cacheStats.sessionMisses}`;
     }
   }
 
@@ -340,17 +385,17 @@ export class TopToolbar {
             title="IndexedDB local cache stats"
           >
             <span class="tb-cache-dot"></span>
-            <span class="tb-btn-label">IDB Cache (${totalCached})</span>
+            <span class="tb-btn-label" data-cache-total>IDB Cache (${totalCached})</span>
           </button>
           ${
             this.openMenu === 'cache'
               ? `<div class="tb-popover tb-popover-right tb-cache-popover">
                   <div class="tb-pop-header">IndexedDB Cache</div>
                   <div class="tb-cache-rows">
-                    <div class="tb-cache-row"><span>Cached charts</span><strong>${this.cacheStats.candleEntries}</strong></div>
-                    <div class="tb-cache-row"><span>Cached quotes</span><strong>${this.cacheStats.quoteEntries}</strong></div>
-                    <div class="tb-cache-row"><span>Cached searches</span><strong>${this.cacheStats.searchEntries}</strong></div>
-                    <div class="tb-cache-row"><span>Session hits / API calls</span><strong>${this.cacheStats.sessionHits} / ${this.cacheStats.sessionMisses}</strong></div>
+                    <div class="tb-cache-row"><span>Cached charts</span><strong data-cache-candles>${this.cacheStats.candleEntries}</strong></div>
+                    <div class="tb-cache-row"><span>Cached quotes</span><strong data-cache-quotes>${this.cacheStats.quoteEntries}</strong></div>
+                    <div class="tb-cache-row"><span>Cached searches</span><strong data-cache-searches>${this.cacheStats.searchEntries}</strong></div>
+                    <div class="tb-cache-row"><span>Session hits / API calls</span><strong data-cache-session>${this.cacheStats.sessionHits} / ${this.cacheStats.sessionMisses}</strong></div>
                   </div>
                   <button type="button" class="tb-cache-clear-btn" data-action="clear-cache">
                     Clear cached API data
@@ -373,6 +418,20 @@ export class TopToolbar {
         </button>
       </div>
     `;
+
+    this.previewRefs = {
+      upBody: this.root.querySelector<SVGElement>('[data-preview="up-body"]'),
+      upWick: this.root.querySelector<SVGElement>('[data-preview="up-wick"]'),
+      downBody: this.root.querySelector<SVGElement>('[data-preview="down-body"]'),
+      downWick: this.root.querySelector<SVGElement>('[data-preview="down-wick"]'),
+    };
+    this.cacheRefs = {
+      totalLabel: this.root.querySelector<HTMLElement>('[data-cache-total]'),
+      candles: this.root.querySelector<HTMLElement>('[data-cache-candles]'),
+      quotes: this.root.querySelector<HTMLElement>('[data-cache-quotes]'),
+      searches: this.root.querySelector<HTMLElement>('[data-cache-searches]'),
+      session: this.root.querySelector<HTMLElement>('[data-cache-session]'),
+    };
 
     this.bindEvents();
   }

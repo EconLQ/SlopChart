@@ -7,8 +7,8 @@ import type {
   WatchlistQuote,
 } from '../types';
 
-const DB_NAME = 'tw-clone-yahoo-cache';
-const DB_VERSION = 2;
+const DB_NAME = 'slopchart-yahoo-cache';
+const DB_VERSION = 1;
 
 const STORES = {
   CANDLES: 'candles',
@@ -17,6 +17,44 @@ const STORES = {
   PREFS: 'prefs',
   DRAWINGS: 'drawings',
 } as const;
+
+type StoreName = (typeof STORES)[keyof typeof STORES];
+
+interface StoreIndexSchema {
+  readonly name: string;
+  readonly keyPath: string;
+  readonly unique?: boolean;
+}
+
+interface StoreSchema {
+  readonly keyPath: string;
+  readonly indexes?: readonly StoreIndexSchema[];
+}
+
+const STORE_SCHEMAS: Record<StoreName, StoreSchema> = {
+  [STORES.CANDLES]: {
+    keyPath: 'key',
+    indexes: [{ name: 'expiresAt', keyPath: 'expiresAt' }],
+  },
+  [STORES.QUOTES]: {
+    keyPath: 'symbol',
+    indexes: [{ name: 'expiresAt', keyPath: 'expiresAt' }],
+  },
+  [STORES.SEARCHES]: {
+    keyPath: 'query',
+    indexes: [{ name: 'expiresAt', keyPath: 'expiresAt' }],
+  },
+  [STORES.PREFS]: { keyPath: 'key' },
+  [STORES.DRAWINGS]: { keyPath: 'symbol' },
+};
+
+const API_CACHE_STORES: readonly StoreName[] = [
+  STORES.CANDLES,
+  STORES.QUOTES,
+  STORES.SEARCHES,
+];
+
+const DEFAULT_STALE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface CachedCandlesRecord {
   key: string;
@@ -71,23 +109,12 @@ export class MarketCacheDB {
 
         req.onupgradeneeded = () => {
           const db = req.result;
-          if (!db.objectStoreNames.contains(STORES.CANDLES)) {
-            const store = db.createObjectStore(STORES.CANDLES, { keyPath: 'key' });
-            store.createIndex('expiresAt', 'expiresAt', { unique: false });
-          }
-          if (!db.objectStoreNames.contains(STORES.QUOTES)) {
-            const store = db.createObjectStore(STORES.QUOTES, { keyPath: 'symbol' });
-            store.createIndex('expiresAt', 'expiresAt', { unique: false });
-          }
-          if (!db.objectStoreNames.contains(STORES.SEARCHES)) {
-            const store = db.createObjectStore(STORES.SEARCHES, { keyPath: 'query' });
-            store.createIndex('expiresAt', 'expiresAt', { unique: false });
-          }
-          if (!db.objectStoreNames.contains(STORES.PREFS)) {
-            db.createObjectStore(STORES.PREFS, { keyPath: 'key' });
-          }
-          if (!db.objectStoreNames.contains(STORES.DRAWINGS)) {
-            db.createObjectStore(STORES.DRAWINGS, { keyPath: 'symbol' });
+          for (const [name, schema] of Object.entries(STORE_SCHEMAS)) {
+            if (db.objectStoreNames.contains(name)) continue;
+            const store = db.createObjectStore(name, { keyPath: schema.keyPath });
+            for (const index of schema.indexes ?? []) {
+              store.createIndex(index.name, index.keyPath, { unique: index.unique ?? false });
+            }
           }
         };
 
@@ -101,7 +128,7 @@ export class MarketCacheDB {
     return this.dbPromise;
   }
 
-  private async getRecord<T>(storeName: string, key: string): Promise<T | null> {
+  private async getRecord<T>(storeName: StoreName, key: string): Promise<T | null> {
     const db = await this.open();
     if (!db) {
       return (this.memoryFallback.get(`${storeName}::${key}`) as T | undefined) ?? null;
@@ -120,7 +147,7 @@ export class MarketCacheDB {
     });
   }
 
-  private async putRecord<T>(storeName: string, keyForMem: string, value: T): Promise<void> {
+  private async putRecord<T>(storeName: StoreName, keyForMem: string, value: T): Promise<void> {
     const db = await this.open();
     if (!db) {
       this.memoryFallback.set(`${storeName}::${keyForMem}`, value);
@@ -131,49 +158,6 @@ export class MarketCacheDB {
       try {
         const tx = db.transaction(storeName, 'readwrite');
         tx.objectStore(storeName).put(value);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
-      } catch {
-        resolve();
-      }
-    });
-  }
-
-  private async countStore(storeName: string): Promise<number> {
-    const db = await this.open();
-    if (!db) {
-      let count = 0;
-      for (const k of this.memoryFallback.keys()) {
-        if (k.startsWith(`${storeName}::`)) count += 1;
-      }
-      return count;
-    }
-
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction(storeName, 'readonly');
-        const req = tx.objectStore(storeName).count();
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(0);
-      } catch {
-        resolve(0);
-      }
-    });
-  }
-
-  private async clearStore(storeName: string): Promise<void> {
-    const db = await this.open();
-    if (!db) {
-      for (const k of Array.from(this.memoryFallback.keys())) {
-        if (k.startsWith(`${storeName}::`)) this.memoryFallback.delete(k);
-      }
-      return;
-    }
-
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction(storeName, 'readwrite');
-        tx.objectStore(storeName).clear();
         tx.oncomplete = () => resolve();
         tx.onerror = () => resolve();
       } catch {
@@ -298,20 +282,125 @@ export class MarketCacheDB {
     quoteEntries: number;
     searchEntries: number;
   }> {
-    const [candleEntries, quoteEntries, searchEntries] = await Promise.all([
-      this.countStore(STORES.CANDLES),
-      this.countStore(STORES.QUOTES),
-      this.countStore(STORES.SEARCHES),
-    ]);
-    return { candleEntries, quoteEntries, searchEntries };
+    const db = await this.open();
+    if (!db) {
+      let candleEntries = 0;
+      let quoteEntries = 0;
+      let searchEntries = 0;
+      for (const k of this.memoryFallback.keys()) {
+        if (k.startsWith(`${STORES.CANDLES}::`)) candleEntries += 1;
+        else if (k.startsWith(`${STORES.QUOTES}::`)) quoteEntries += 1;
+        else if (k.startsWith(`${STORES.SEARCHES}::`)) searchEntries += 1;
+      }
+      return { candleEntries, quoteEntries, searchEntries };
+    }
+
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction([...API_CACHE_STORES], 'readonly');
+        const counts = { candleEntries: 0, quoteEntries: 0, searchEntries: 0 };
+
+        const candleReq = tx.objectStore(STORES.CANDLES).count();
+        candleReq.onsuccess = () => {
+          counts.candleEntries = candleReq.result;
+        };
+
+        const quoteReq = tx.objectStore(STORES.QUOTES).count();
+        quoteReq.onsuccess = () => {
+          counts.quoteEntries = quoteReq.result;
+        };
+
+        const searchReq = tx.objectStore(STORES.SEARCHES).count();
+        searchReq.onsuccess = () => {
+          counts.searchEntries = searchReq.result;
+        };
+
+        tx.oncomplete = () => resolve(counts);
+        tx.onerror = () => resolve(counts);
+        tx.onabort = () => resolve(counts);
+      } catch {
+        resolve({ candleEntries: 0, quoteEntries: 0, searchEntries: 0 });
+      }
+    });
   }
 
   async clearApiCache(): Promise<void> {
-    await Promise.all([
-      this.clearStore(STORES.CANDLES),
-      this.clearStore(STORES.QUOTES),
-      this.clearStore(STORES.SEARCHES),
-    ]);
+    const db = await this.open();
+    if (!db) {
+      for (const k of Array.from(this.memoryFallback.keys())) {
+        if (API_CACHE_STORES.some((store) => k.startsWith(`${store}::`))) {
+          this.memoryFallback.delete(k);
+        }
+      }
+      return;
+    }
+
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction([...API_CACHE_STORES], 'readwrite');
+        for (const storeName of API_CACHE_STORES) {
+          tx.objectStore(storeName).clear();
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  /**
+   * Prunes API cache records expired longer than `maxStaleMs` ago using the
+   * `expiresAt` index + key cursor (avoids deserializing candle arrays).
+   * Preserves recently expired entries so offline stale-cache fallback still works.
+   */
+  async pruneExpired(maxStaleMs = DEFAULT_STALE_GRACE_MS): Promise<number> {
+    const cutoff = Date.now() - maxStaleMs;
+    const db = await this.open();
+    if (!db) {
+      let deleted = 0;
+      for (const [k, v] of Array.from(this.memoryFallback.entries())) {
+        if (!API_CACHE_STORES.some((store) => k.startsWith(`${store}::`))) continue;
+        if (
+          v &&
+          typeof v === 'object' &&
+          'expiresAt' in v &&
+          typeof (v as { expiresAt: unknown }).expiresAt === 'number' &&
+          (v as { expiresAt: number }).expiresAt <= cutoff
+        ) {
+          this.memoryFallback.delete(k);
+          deleted += 1;
+        }
+      }
+      return deleted;
+    }
+
+    return new Promise((resolve) => {
+      let deleted = 0;
+      try {
+        const tx = db.transaction([...API_CACHE_STORES], 'readwrite');
+        const range = IDBKeyRange.upperBound(cutoff);
+
+        for (const storeName of API_CACHE_STORES) {
+          const store = tx.objectStore(storeName);
+          const cursorReq = store.index('expiresAt').openKeyCursor(range);
+          cursorReq.onsuccess = () => {
+            const cursor = cursorReq.result;
+            if (!cursor) return;
+            store.delete(cursor.primaryKey);
+            deleted += 1;
+            cursor.continue();
+          };
+        }
+
+        tx.oncomplete = () => resolve(deleted);
+        tx.onerror = () => resolve(deleted);
+        tx.onabort = () => resolve(deleted);
+      } catch {
+        resolve(deleted);
+      }
+    });
   }
 }
 

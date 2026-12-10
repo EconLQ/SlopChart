@@ -48,6 +48,13 @@ function badgeColor(symbol: string): string {
   return BADGE_COLORS[hash % BADGE_COLORS.length];
 }
 
+interface RowDomRefs {
+  row: HTMLTableRowElement;
+  priceEl: HTMLElement | null;
+  chgCell: HTMLElement | null;
+  chgText: HTMLElement | null;
+}
+
 export class WatchlistPanel {
   private root: HTMLElement;
   private cb: WatchlistCallbacks;
@@ -58,6 +65,7 @@ export class WatchlistPanel {
   private activeMeta: SymbolMeta | null = null;
   private isRefreshing = false;
   private notice: WatchlistNotice | null = null;
+  private rowRefs = new Map<string, RowDomRefs[]>();
   private observer: IntersectionObserver | null = null;
   private visibleSymbols = new Set<string>();
   private dwellTimer: number | null = null;
@@ -72,6 +80,7 @@ export class WatchlistPanel {
     sections?: WatchlistSection[];
     collapsedCategories?: Set<string>;
     quotes?: Map<string, WatchlistQuote>;
+    updatedQuoteSymbols?: Iterable<string>;
     activeSymbol?: string;
     activeMeta?: SymbolMeta | null;
     isRefreshing?: boolean;
@@ -80,8 +89,9 @@ export class WatchlistPanel {
     const structureChanged =
       state.sections !== undefined ||
       state.collapsedCategories !== undefined ||
-      state.activeSymbol !== undefined ||
       state.notice !== undefined;
+
+    const prevActiveSymbol = this.activeSymbol;
 
     if (state.sections !== undefined) this.sections = state.sections;
     if (state.collapsedCategories !== undefined) {
@@ -95,12 +105,20 @@ export class WatchlistPanel {
 
     if (structureChanged) {
       this.render();
-    } else {
-      this.patchQuoteCells();
+      return;
+    }
+
+    if (state.activeSymbol !== undefined && state.activeSymbol !== prevActiveSymbol) {
+      this.patchActiveSymbol(prevActiveSymbol, this.activeSymbol);
+    }
+    if (state.quotes !== undefined) {
+      this.patchQuoteCells(state.updatedQuoteSymbols);
+    }
+    if (state.isRefreshing !== undefined) {
       this.patchRefreshButton();
-      if (state.activeMeta !== undefined) {
-        this.patchDetailsCard();
-      }
+    }
+    if (state.activeMeta !== undefined || state.activeSymbol !== undefined) {
+      this.patchDetailsCard();
     }
   }
 
@@ -296,38 +314,80 @@ export class WatchlistPanel {
       tableWrap.scrollTop = prevScrollTop;
     }
 
+    this.cacheRowRefs();
     this.bindEvents();
     this.setupVisibilityObserver();
   }
 
-  private patchQuoteCells(): void {
+  private cacheRowRefs(): void {
+    this.rowRefs.clear();
     this.root.querySelectorAll<HTMLTableRowElement>('.wl-row').forEach((row) => {
       const sym = row.dataset.symbol;
       if (!sym) return;
-      const q = this.quotes.get(sym);
-      if (!q) return;
-
-      const hasData = Number.isFinite(q.lastPrice);
-      const isUp = hasData ? q.changePercent >= 0 : true;
-      const priceEl = row.querySelector('.wl-cell-price');
-      const chgCell = row.querySelector('.wl-cell-chg');
-      const chgText = row.querySelector('.wl-chg-text');
-
-      if (priceEl) {
-        priceEl.textContent = hasData
-          ? formatPrice(q.lastPrice, q.priceHint)
-          : q.error
-            ? 'N/A'
-            : '—';
-      }
-      if (chgCell) {
-        chgCell.classList.remove('val-up', 'val-down', 'val-muted');
-        chgCell.classList.add(!hasData ? 'val-muted' : isUp ? 'val-up' : 'val-down');
-      }
-      if (chgText) {
-        chgText.textContent = hasData ? formatPercent(q.changePercent) : '—';
+      const entry: RowDomRefs = {
+        row,
+        priceEl: row.querySelector<HTMLElement>('.wl-cell-price'),
+        chgCell: row.querySelector<HTMLElement>('.wl-cell-chg'),
+        chgText: row.querySelector<HTMLElement>('.wl-chg-text'),
+      };
+      const existing = this.rowRefs.get(sym);
+      if (existing) {
+        existing.push(entry);
+      } else {
+        this.rowRefs.set(sym, [entry]);
       }
     });
+  }
+
+  private patchActiveSymbol(prevSymbol: string, nextSymbol: string): void {
+    for (const ref of this.rowRefs.get(prevSymbol) ?? []) {
+      ref.row.classList.remove('is-active');
+    }
+    for (const ref of this.rowRefs.get(nextSymbol) ?? []) {
+      ref.row.classList.add('is-active');
+    }
+  }
+
+  private patchSingleRow(ref: RowDomRefs, q: WatchlistQuote): void {
+    const hasData = Number.isFinite(q.lastPrice);
+    const isUp = hasData ? q.changePercent >= 0 : true;
+
+    if (ref.priceEl) {
+      ref.priceEl.textContent = hasData
+        ? formatPrice(q.lastPrice, q.priceHint)
+        : q.error
+          ? 'N/A'
+          : '—';
+    }
+    if (ref.chgCell) {
+      ref.chgCell.classList.remove('val-up', 'val-down', 'val-muted');
+      ref.chgCell.classList.add(!hasData ? 'val-muted' : isUp ? 'val-up' : 'val-down');
+    }
+    if (ref.chgText) {
+      ref.chgText.textContent = hasData ? formatPercent(q.changePercent) : '—';
+    }
+  }
+
+  private patchQuoteCells(symbols?: Iterable<string>): void {
+    if (symbols) {
+      for (const sym of symbols) {
+        const q = this.quotes.get(sym);
+        const refs = this.rowRefs.get(sym);
+        if (!q || !refs) continue;
+        for (const ref of refs) {
+          this.patchSingleRow(ref, q);
+        }
+      }
+      return;
+    }
+
+    for (const [sym, refs] of this.rowRefs.entries()) {
+      const q = this.quotes.get(sym);
+      if (!q) continue;
+      for (const ref of refs) {
+        this.patchSingleRow(ref, q);
+      }
+    }
   }
 
   private patchRefreshButton(): void {
@@ -371,7 +431,7 @@ export class WatchlistPanel {
       }, 260);
     };
 
-    this.observer = new IntersectionObserver(
+    const observer = new IntersectionObserver(
       (entries) => {
         let changed = false;
         for (const entry of entries) {
@@ -397,9 +457,22 @@ export class WatchlistPanel {
       }
     );
 
-    this.root.querySelectorAll<HTMLTableRowElement>('.wl-row').forEach((row) => {
-      this.observer!.observe(row);
-    });
+    this.observer = observer;
+    for (const refs of this.rowRefs.values()) {
+      for (const ref of refs) {
+        observer.observe(ref.row);
+      }
+    }
+  }
+
+  destroy(): void {
+    this.observer?.disconnect();
+    this.observer = null;
+    if (this.dwellTimer !== null) {
+      window.clearTimeout(this.dwellTimer);
+      this.dwellTimer = null;
+    }
+    this.rowRefs.clear();
   }
 
   private renderDetailsCard(): string {
