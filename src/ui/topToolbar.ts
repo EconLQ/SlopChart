@@ -1,8 +1,11 @@
 import {
+  DEFAULT_CHART_COLORS,
   TIMEFRAMES,
   type CacheStats,
+  type ChartColorSettings,
   type ChartVisualType,
   type IndicatorId,
+  type ThemeMode,
   type Timeframe,
 } from '../types';
 import { escapeHtml } from '../utils/format';
@@ -12,6 +15,9 @@ export interface TopToolbarCallbacks {
   onSelectTimeframe: (tf: Timeframe) => void;
   onSelectVisualType: (type: ChartVisualType) => void;
   onToggleIndicator: (id: IndicatorId) => void;
+  onToggleColorEditor: () => void;
+  onToggleTheme: () => void;
+  onOpenMenu?: () => void;
   onRefresh: () => void;
   onClearCache: () => void;
 }
@@ -45,6 +51,9 @@ export class TopToolbar {
     sessionMisses: 0,
   };
   private isLoading = false;
+  private themeMode: ThemeMode = 'light';
+  private chartColors: ChartColorSettings = { ...DEFAULT_CHART_COLORS };
+  private isColorEditorOpen = false;
   private openMenu: 'indicators' | 'style' | 'cache' | null = null;
   private docClickHandler: (e: MouseEvent) => void;
 
@@ -69,7 +78,21 @@ export class TopToolbar {
     activeIndicators?: IndicatorId[];
     cacheStats?: CacheStats;
     isLoading?: boolean;
+    themeMode?: ThemeMode;
+    chartColors?: ChartColorSettings;
+    isColorEditorOpen?: boolean;
   }): void {
+    const onlyColorsChanged =
+      state.chartColors !== undefined &&
+      state.symbol === undefined &&
+      state.timeframe === undefined &&
+      state.visualType === undefined &&
+      state.activeIndicators === undefined &&
+      state.cacheStats === undefined &&
+      state.isLoading === undefined &&
+      state.themeMode === undefined &&
+      state.isColorEditorOpen === undefined;
+
     if (state.symbol !== undefined) this.symbol = state.symbol;
     if (state.timeframe !== undefined) this.timeframe = state.timeframe;
     if (state.visualType !== undefined) this.visualType = state.visualType;
@@ -78,7 +101,37 @@ export class TopToolbar {
     }
     if (state.cacheStats !== undefined) this.cacheStats = state.cacheStats;
     if (state.isLoading !== undefined) this.isLoading = state.isLoading;
+    if (state.themeMode !== undefined) this.themeMode = state.themeMode;
+    if (state.chartColors !== undefined) this.chartColors = { ...state.chartColors };
+    if (state.isColorEditorOpen !== undefined) this.isColorEditorOpen = state.isColorEditorOpen;
+
+    if (onlyColorsChanged) {
+      this.patchColorPreview();
+      return;
+    }
+
     this.render();
+  }
+
+  private patchColorPreview(): void {
+    const upBody = this.root.querySelector<SVGElement>('[data-preview="up-body"]');
+    const upWick = this.root.querySelector<SVGElement>('[data-preview="up-wick"]');
+    const downBody = this.root.querySelector<SVGElement>('[data-preview="down-body"]');
+    const downWick = this.root.querySelector<SVGElement>('[data-preview="down-wick"]');
+    if (upBody) {
+      upBody.setAttribute('fill', this.chartColors.upBody);
+      upBody.setAttribute('stroke', this.chartColors.upBorder);
+    }
+    if (upWick) {
+      upWick.setAttribute('stroke', this.chartColors.upWick);
+    }
+    if (downBody) {
+      downBody.setAttribute('fill', this.chartColors.downBody);
+      downBody.setAttribute('stroke', this.chartColors.downBorder);
+    }
+    if (downWick) {
+      downWick.setAttribute('stroke', this.chartColors.downWick);
+    }
   }
 
   private render(): void {
@@ -209,6 +262,76 @@ export class TopToolbar {
 
         <span class="tb-sep"></span>
 
+        <button
+          type="button"
+          class="tb-btn tb-colors-btn ${this.isColorEditorOpen ? 'is-open' : ''}"
+          data-action="toggle-colors"
+          title="Customize candle & canvas colors"
+          aria-expanded="${this.isColorEditorOpen}"
+        >
+          <svg class="tb-icon" viewBox="0 0 18 18" fill="none">
+            <path
+              data-preview="up-wick"
+              d="M5.5 2.5v13"
+              stroke="${this.chartColors.upWick}"
+              stroke-width="1.4"
+              stroke-linecap="round"
+            />
+            <rect
+              data-preview="up-body"
+              x="3.5"
+              y="5"
+              width="4"
+              height="7"
+              rx="0.7"
+              fill="${this.chartColors.upBody}"
+              stroke="${this.chartColors.upBorder}"
+              stroke-width="1"
+            />
+            <path
+              data-preview="down-wick"
+              d="M12.5 3.5v12"
+              stroke="${this.chartColors.downWick}"
+              stroke-width="1.4"
+              stroke-linecap="round"
+            />
+            <rect
+              data-preview="down-body"
+              x="10.5"
+              y="6.5"
+              width="4"
+              height="6"
+              rx="0.7"
+              fill="${this.chartColors.downBody}"
+              stroke="${this.chartColors.downBorder}"
+              stroke-width="1"
+            />
+          </svg>
+          <span class="tb-btn-label">Colors</span>
+        </button>
+
+        <button
+          type="button"
+          class="tb-icon-btn tb-theme-btn"
+          data-action="toggle-theme"
+          title="${this.themeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}"
+          aria-label="${this.themeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}"
+          aria-pressed="${this.themeMode === 'dark'}"
+        >
+          ${
+            this.themeMode === 'dark'
+              ? `<svg class="tb-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <circle cx="9" cy="9" r="3.4" />
+                  <path d="M9 2v1.6M9 14.4V16M2 9h1.6M14.4 9H16M4.05 4.05l1.13 1.13M12.82 12.82l1.13 1.13M13.95 4.05l-1.13 1.13M5.18 12.82l-1.13 1.13" stroke-linecap="round" />
+                </svg>`
+              : `<svg class="tb-icon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <path d="M14.7 10.6A5.8 5.8 0 0 1 7.4 3.3a5.8 5.8 0 1 0 7.3 7.3Z" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>`
+          }
+        </button>
+
+        <span class="tb-sep"></span>
+
         <div class="tb-dropdown">
           <button
             type="button"
@@ -270,9 +393,26 @@ export class TopToolbar {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const menu = btn.dataset.menu as 'indicators' | 'style' | 'cache';
-        this.openMenu = this.openMenu === menu ? null : menu;
+        const nextMenu = this.openMenu === menu ? null : menu;
+        this.openMenu = nextMenu;
+        if (nextMenu) {
+          this.cb.onOpenMenu?.();
+        }
         this.render();
       });
+    });
+
+    this.root.querySelector('[data-action="toggle-colors"]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (this.openMenu) {
+        this.openMenu = null;
+        this.render();
+      }
+      this.cb.onToggleColorEditor();
+    });
+
+    this.root.querySelector('[data-action="toggle-theme"]')?.addEventListener('click', () => {
+      this.cb.onToggleTheme();
     });
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-visual]').forEach((btn) => {

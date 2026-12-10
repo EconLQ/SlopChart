@@ -26,8 +26,8 @@ const TOOLS: ToolItem[] = [
     label: 'Trend Line',
     svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.5">
       <path d="M5 17L17 5" stroke-linecap="round"/>
-      <circle cx="5" cy="17" r="1.8" fill="#fff"/>
-      <circle cx="17" cy="5" r="1.8" fill="#fff"/>
+      <circle cx="5" cy="17" r="1.8" fill="var(--bg-chrome)"/>
+      <circle cx="17" cy="5" r="1.8" fill="var(--bg-chrome)"/>
     </svg>`,
   },
   {
@@ -35,7 +35,7 @@ const TOOLS: ToolItem[] = [
     label: 'Horizontal Line',
     svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.5">
       <path d="M3 11h16" stroke-linecap="round"/>
-      <circle cx="11" cy="11" r="1.8" fill="#fff"/>
+      <circle cx="11" cy="11" r="1.8" fill="var(--bg-chrome)"/>
     </svg>`,
   },
   {
@@ -43,7 +43,7 @@ const TOOLS: ToolItem[] = [
     label: 'Ray',
     svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.5">
       <path d="M5 16L18 4" stroke-linecap="round"/>
-      <circle cx="5" cy="16" r="1.8" fill="#fff"/>
+      <circle cx="5" cy="16" r="1.8" fill="var(--bg-chrome)"/>
       <path d="M14 4h4v4" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>`,
   },
@@ -52,7 +52,7 @@ const TOOLS: ToolItem[] = [
     label: 'Price Line',
     svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.5">
       <path d="M4 11h14" stroke-dasharray="2.5 2.5" stroke-linecap="round"/>
-      <rect x="13" y="8" width="6" height="6" rx="1" fill="#fff"/>
+      <rect x="13" y="8" width="6" height="6" rx="1" fill="var(--bg-chrome)"/>
     </svg>`,
   },
   {
@@ -60,9 +60,9 @@ const TOOLS: ToolItem[] = [
     label: 'Parallel Channel',
     svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.5">
       <path d="M4 14L14 4M8 18L18 8" stroke-linecap="round"/>
-      <circle cx="4" cy="14" r="1.5" fill="#fff"/>
-      <circle cx="14" cy="4" r="1.5" fill="#fff"/>
-      <circle cx="18" cy="8" r="1.5" fill="#fff"/>
+      <circle cx="4" cy="14" r="1.5" fill="var(--bg-chrome)"/>
+      <circle cx="14" cy="4" r="1.5" fill="var(--bg-chrome)"/>
+      <circle cx="18" cy="8" r="1.5" fill="var(--bg-chrome)"/>
     </svg>`,
   },
   {
@@ -70,8 +70,8 @@ const TOOLS: ToolItem[] = [
     label: 'Fib Retracement',
     svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.4">
       <path d="M4 5h14M4 9h14M4 13h14M4 17h14" stroke-linecap="round"/>
-      <circle cx="6" cy="5" r="1.4" fill="#fff"/>
-      <circle cx="16" cy="17" r="1.4" fill="#fff"/>
+      <circle cx="6" cy="5" r="1.4" fill="var(--bg-chrome)"/>
+      <circle cx="16" cy="17" r="1.4" fill="var(--bg-chrome)"/>
     </svg>`,
   },
   {
