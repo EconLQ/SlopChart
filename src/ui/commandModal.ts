@@ -6,6 +6,7 @@ import {
   type Timeframe,
 } from '../types';
 import { escapeHtml } from '../utils/format';
+import { isAbortError } from '../utils/validation';
 
 export type ModalMode = 'symbol' | 'watchlist-add' | 'interval';
 
@@ -76,6 +77,7 @@ export class CommandModal {
   private selectedIndex = 0;
   private selectedTimeframe: Timeframe = '1D';
   private searchTimer: number | null = null;
+  private searchAbortController: AbortController | null = null;
   private searchSeq = 0;
 
   constructor(root: HTMLElement, cb: CommandModalCallbacks) {
@@ -114,6 +116,8 @@ export class CommandModal {
       window.clearTimeout(this.searchTimer);
       this.searchTimer = null;
     }
+    this.searchAbortController?.abort();
+    this.searchAbortController = null;
     this.mode = null;
     this.root.innerHTML = '';
     this.root.className = 'modal-root';
@@ -133,7 +137,11 @@ export class CommandModal {
   private triggerSearch(query: string): void {
     if (this.searchTimer !== null) {
       window.clearTimeout(this.searchTimer);
+      this.searchTimer = null;
     }
+    this.searchAbortController?.abort();
+    this.searchAbortController = null;
+
     const trimmed = query.trim();
     if (!trimmed) {
       this.isSearching = false;
@@ -148,14 +156,33 @@ export class CommandModal {
     const seq = ++this.searchSeq;
 
     this.searchTimer = window.setTimeout(async () => {
-      const items = await yahooClient.searchSymbols(trimmed);
-      if (seq !== this.searchSeq || (this.mode !== 'symbol' && this.mode !== 'watchlist-add')) {
-        return;
+      this.searchTimer = null;
+      const controller = new AbortController();
+      this.searchAbortController = controller;
+      try {
+        const items = await yahooClient.searchSymbols(trimmed, { signal: controller.signal });
+        if (
+          controller.signal.aborted ||
+          seq !== this.searchSeq ||
+          (this.mode !== 'symbol' && this.mode !== 'watchlist-add')
+        ) {
+          return;
+        }
+        this.isSearching = false;
+        this.searchResults = items.length > 0 ? items : this.filterLocalSymbols(trimmed);
+        this.selectedIndex = 0;
+        this.updateResultsList();
+      } catch (err) {
+        if (isAbortError(err) || seq !== this.searchSeq) return;
+        this.isSearching = false;
+        this.searchResults = this.filterLocalSymbols(trimmed);
+        this.selectedIndex = 0;
+        this.updateResultsList();
+      } finally {
+        if (this.searchAbortController === controller) {
+          this.searchAbortController = null;
+        }
       }
-      this.isSearching = false;
-      this.searchResults = items.length > 0 ? items : this.filterLocalSymbols(trimmed);
-      this.selectedIndex = 0;
-      this.updateResultsList();
     }, 180);
   }
 
@@ -389,14 +416,15 @@ export class CommandModal {
       if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
         e.preventDefault();
         const idx = TIMEFRAMES.indexOf(this.selectedTimeframe);
-        this.selectedTimeframe = TIMEFRAMES[(idx + 1) % TIMEFRAMES.length];
+        this.selectedTimeframe = TIMEFRAMES[(idx + 1) % TIMEFRAMES.length] ?? this.selectedTimeframe;
         this.updateIntervalPreview();
         return;
       }
       if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
         e.preventDefault();
         const idx = TIMEFRAMES.indexOf(this.selectedTimeframe);
-        this.selectedTimeframe = TIMEFRAMES[(idx - 1 + TIMEFRAMES.length) % TIMEFRAMES.length];
+        this.selectedTimeframe =
+          TIMEFRAMES[(idx - 1 + TIMEFRAMES.length) % TIMEFRAMES.length] ?? this.selectedTimeframe;
         this.updateIntervalPreview();
         return;
       }

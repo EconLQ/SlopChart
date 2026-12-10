@@ -6,6 +6,7 @@ import type {
   Timeframe,
   WatchlistQuote,
 } from '../types';
+import { sanitizeSavedDrawings } from '../utils/validation';
 
 const DB_NAME = 'slopchart-yahoo-cache';
 const DB_VERSION = 1;
@@ -251,20 +252,19 @@ export class MarketCacheDB {
     await this.putRecord(STORES.SEARCHES, normalized, record);
   }
 
-  async getPref<T>(key: string, fallback: T): Promise<T> {
+  async getPref(key: string): Promise<unknown> {
     const record = await this.getRecord<PrefRecord>(STORES.PREFS, key);
-    if (!record || record.value === undefined) return fallback;
-    return record.value as T;
+    return record?.value;
   }
 
-  async setPref<T>(key: string, value: T): Promise<void> {
+  async setPref(key: string, value: unknown): Promise<void> {
     await this.putRecord<PrefRecord>(STORES.PREFS, key, { key, value });
   }
 
   async getDrawings(symbol: string): Promise<SavedDrawing[]> {
     const record = await this.getRecord<DrawingsRecord>(STORES.DRAWINGS, symbol.toUpperCase());
-    if (!record || !Array.isArray(record.drawings)) return [];
-    return record.drawings;
+    if (!record) return [];
+    return sanitizeSavedDrawings(record.drawings);
   }
 
   async setDrawings(symbol: string, drawings: SavedDrawing[]): Promise<void> {

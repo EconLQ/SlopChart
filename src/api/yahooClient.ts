@@ -9,6 +9,7 @@ import {
   type Timeframe,
   type WatchlistQuote,
 } from '../types';
+import { asFiniteNumber, asString, isAbortError, isRecord } from '../utils/validation';
 
 const API_BASE = '/api/yahoo';
 const QUOTE_TTL_MS = 15 * 60 * 1000;
@@ -24,59 +25,109 @@ class YahooFetchError extends Error {
   }
 }
 
-interface YahooChartResponse {
-  chart: {
-    result: Array<{
+interface ParsedYahooChartResult {
+  meta: {
+    symbol: string;
+    shortName?: string;
+    longName?: string;
+    fullExchangeName?: string;
+    exchangeName?: string;
+    currency?: string;
+    instrumentType?: string;
+    regularMarketPrice?: number;
+    regularMarketChangePercent?: number;
+    regularMarketDayHigh?: number;
+    regularMarketDayLow?: number;
+    regularMarketVolume?: number;
+    regularMarketTime?: number;
+    fiftyTwoWeekHigh?: number;
+    fiftyTwoWeekLow?: number;
+    chartPreviousClose?: number;
+    previousClose?: number;
+    priceHint?: number;
+  };
+  timestamps: unknown[];
+  opens: unknown[];
+  highs: unknown[];
+  lows: unknown[];
+  closes: unknown[];
+  volumes: unknown[];
+}
+
+interface ParsedYahooChartEnvelope {
+  result: ParsedYahooChartResult | null;
+  errorDescription: string | null;
+  hasError: boolean;
+}
+
+function parseYahooChartEnvelope(raw: unknown): ParsedYahooChartEnvelope {
+  if (!isRecord(raw) || !isRecord(raw.chart)) {
+    return { result: null, errorDescription: null, hasError: false };
+  }
+  const chart = raw.chart;
+  const errObj = isRecord(chart.error) ? chart.error : null;
+  const hasError = errObj !== null;
+  const errorDescription = errObj ? (asString(errObj.description) ?? null) : null;
+
+  const first = Array.isArray(chart.result) ? chart.result[0] : undefined;
+  if (!isRecord(first) || !isRecord(first.meta)) {
+    return { result: null, errorDescription, hasError };
+  }
+
+  const m = first.meta;
+  const indicators = isRecord(first.indicators) ? first.indicators : null;
+  const quoteList = indicators && Array.isArray(indicators.quote) ? indicators.quote : [];
+  const quote = isRecord(quoteList[0]) ? quoteList[0] : null;
+
+  return {
+    hasError,
+    errorDescription,
+    result: {
       meta: {
-        symbol: string;
-        shortName?: string;
-        longName?: string;
-        fullExchangeName?: string;
-        exchangeName?: string;
-        currency?: string;
-        instrumentType?: string;
-        regularMarketPrice?: number;
-        regularMarketChangePercent?: number;
-        regularMarketDayHigh?: number;
-        regularMarketDayLow?: number;
-        regularMarketVolume?: number;
-        regularMarketTime?: number;
-        fiftyTwoWeekHigh?: number;
-        fiftyTwoWeekLow?: number;
-        chartPreviousClose?: number;
-        previousClose?: number;
-        priceHint?: number;
-        dataGranularity?: string;
-      };
-      timestamp?: number[];
-      indicators?: {
-        quote?: Array<{
-          open?: Array<number | null>;
-          high?: Array<number | null>;
-          low?: Array<number | null>;
-          close?: Array<number | null>;
-          volume?: Array<number | null>;
-        }>;
-      };
-    }> | null;
-    error: {
-      code?: string;
-      description?: string;
-    } | null;
+        symbol: asString(m.symbol) ?? '',
+        shortName: asString(m.shortName),
+        longName: asString(m.longName),
+        fullExchangeName: asString(m.fullExchangeName),
+        exchangeName: asString(m.exchangeName),
+        currency: asString(m.currency),
+        instrumentType: asString(m.instrumentType),
+        regularMarketPrice: asFiniteNumber(m.regularMarketPrice),
+        regularMarketChangePercent: asFiniteNumber(m.regularMarketChangePercent),
+        regularMarketDayHigh: asFiniteNumber(m.regularMarketDayHigh),
+        regularMarketDayLow: asFiniteNumber(m.regularMarketDayLow),
+        regularMarketVolume: asFiniteNumber(m.regularMarketVolume),
+        regularMarketTime: asFiniteNumber(m.regularMarketTime),
+        fiftyTwoWeekHigh: asFiniteNumber(m.fiftyTwoWeekHigh),
+        fiftyTwoWeekLow: asFiniteNumber(m.fiftyTwoWeekLow),
+        chartPreviousClose: asFiniteNumber(m.chartPreviousClose),
+        previousClose: asFiniteNumber(m.previousClose),
+        priceHint: asFiniteNumber(m.priceHint),
+      },
+      timestamps: Array.isArray(first.timestamp) ? first.timestamp : [],
+      opens: quote && Array.isArray(quote.open) ? quote.open : [],
+      highs: quote && Array.isArray(quote.high) ? quote.high : [],
+      lows: quote && Array.isArray(quote.low) ? quote.low : [],
+      closes: quote && Array.isArray(quote.close) ? quote.close : [],
+      volumes: quote && Array.isArray(quote.volume) ? quote.volume : [],
+    },
   };
 }
 
-interface YahooSearchResponse {
-  quotes?: Array<{
-    symbol?: string;
-    shortname?: string;
-    longname?: string;
-    exchDisp?: string;
-    exchange?: string;
-    quoteType?: string;
-    typeDisp?: string;
-    isYahooFinance?: boolean;
-  }>;
+function parseYahooSearchPayload(raw: unknown): SymbolSearchItem[] {
+  if (!isRecord(raw) || !Array.isArray(raw.quotes)) return [];
+  const items: SymbolSearchItem[] = [];
+  for (const entry of raw.quotes) {
+    if (!isRecord(entry)) continue;
+    const symbol = asString(entry.symbol)?.trim();
+    if (!symbol || entry.isYahooFinance === false) continue;
+    items.push({
+      symbol: symbol.toUpperCase(),
+      name: asString(entry.shortname) || asString(entry.longname) || symbol,
+      exchange: asString(entry.exchDisp) || asString(entry.exchange) || '',
+      type: asString(entry.typeDisp) || asString(entry.quoteType) || '',
+    });
+  }
+  return items;
 }
 
 class YahooFinanceClient {
@@ -128,38 +179,28 @@ class YahooFinanceClient {
     this.notifyStats();
   }
 
-  private parseYahooResult(
-    raw: NonNullable<YahooChartResponse['chart']['result']>[number]
-  ): { meta: SymbolMeta; bars: CandleBar[] } {
-    const timestamps = raw.timestamp ?? [];
-    const quote = raw.indicators?.quote?.[0];
-    const opens = quote?.open ?? [];
-    const highs = quote?.high ?? [];
-    const lows = quote?.low ?? [];
-    const closes = quote?.close ?? [];
-    const volumes = quote?.volume ?? [];
+  private parseYahooResult(raw: ParsedYahooChartResult): { meta: SymbolMeta; bars: CandleBar[] } {
+    const { timestamps, opens, highs, lows, closes, volumes } = raw;
 
     const bars: CandleBar[] = [];
     for (let i = 0; i < timestamps.length; i++) {
-      const o = opens[i];
-      const h = highs[i];
-      const l = lows[i];
-      const c = closes[i];
+      const ts = asFiniteNumber(timestamps[i]);
+      const o = asFiniteNumber(opens[i]);
+      const h = asFiniteNumber(highs[i]);
+      const l = asFiniteNumber(lows[i]);
+      const c = asFiniteNumber(closes[i]);
       if (
-        typeof o !== 'number' ||
-        typeof h !== 'number' ||
-        typeof l !== 'number' ||
-        typeof c !== 'number' ||
-        Number.isNaN(o) ||
-        Number.isNaN(h) ||
-        Number.isNaN(l) ||
-        Number.isNaN(c)
+        ts === undefined ||
+        o === undefined ||
+        h === undefined ||
+        l === undefined ||
+        c === undefined
       ) {
         continue;
       }
-      const vol = typeof volumes[i] === 'number' && !Number.isNaN(volumes[i]) ? volumes[i]! : 0;
+      const vol = asFiniteNumber(volumes[i]) ?? 0;
       bars.push({
-        timestamp: timestamps[i] * 1000,
+        timestamp: ts * 1000,
         open: o,
         high: h,
         low: l,
@@ -235,37 +276,43 @@ class YahooFinanceClient {
   private async fetchYahooChart(
     symbol: string,
     interval: string,
-    range: string
-  ): Promise<NonNullable<YahooChartResponse['chart']['result']>[number]> {
+    range: string,
+    signal?: AbortSignal
+  ): Promise<ParsedYahooChartResult> {
     const encoded = encodeURIComponent(symbol.trim().toUpperCase());
     const url = `${API_BASE}/v8/finance/chart/${encoded}?interval=${encodeURIComponent(interval)}&range=${encodeURIComponent(range)}&includePrePost=false`;
-    const res = await fetch(url);
-    let data: YahooChartResponse | null = null;
+    const res = await fetch(url, signal ? { signal } : undefined);
+    let envelope: ParsedYahooChartEnvelope = {
+      result: null,
+      errorDescription: null,
+      hasError: false,
+    };
     try {
-      data = (await res.json()) as YahooChartResponse;
+      const raw: unknown = await res.json();
+      envelope = parseYahooChartEnvelope(raw);
     } catch {
-      data = null;
+      // Malformed or empty JSON body; handled below
     }
 
-    if (!res.ok || data?.chart?.error || !data?.chart?.result?.[0]) {
+    if (!res.ok || envelope.hasError || !envelope.result) {
       const msg =
-        data?.chart?.error?.description ||
+        envelope.errorDescription ||
         `No chart data found for "${symbol.toUpperCase()}" (HTTP ${res.status})`;
       const isPermanent =
         res.status === 404 ||
         res.status === 400 ||
-        Boolean(data?.chart?.error) ||
-        (res.ok && !data?.chart?.result?.[0]);
+        envelope.hasError ||
+        (res.ok && !envelope.result);
       throw new YahooFetchError(msg, isPermanent);
     }
 
-    return data.chart.result[0];
+    return envelope.result;
   }
 
   async getChartData(
     rawSymbol: string,
     timeframe: Timeframe,
-    options: { forceRefresh?: boolean } = {}
+    options: { forceRefresh?: boolean; signal?: AbortSignal } = {}
   ): Promise<ChartSeriesData> {
     const symbol = rawSymbol.trim().toUpperCase();
     const config = TIMEFRAME_CONFIGS[timeframe];
@@ -287,20 +334,28 @@ class YahooFinanceClient {
       };
     }
 
-    const existingReq = this.inFlightCharts.get(cacheKey);
-    if (existingReq) return existingReq;
+    if (!options.signal) {
+      const existingReq = this.inFlightCharts.get(cacheKey);
+      if (existingReq) return existingReq;
+    }
 
     const reqPromise = (async (): Promise<ChartSeriesData> => {
       try {
         this.sessionMisses += 1;
-        let rawResult;
+        let rawResult: ParsedYahooChartResult;
         let needsAggregate4H = false;
 
         try {
-          rawResult = await this.fetchYahooChart(symbol, config.yahooInterval, config.yahooRange);
+          rawResult = await this.fetchYahooChart(
+            symbol,
+            config.yahooInterval,
+            config.yahooRange,
+            options.signal
+          );
         } catch (err) {
+          if (isAbortError(err)) throw err;
           if (timeframe === '4H') {
-            rawResult = await this.fetchYahooChart(symbol, '60m', '6mo');
+            rawResult = await this.fetchYahooChart(symbol, '60m', '6mo', options.signal);
             needsAggregate4H = true;
           } else {
             throw err;
@@ -346,6 +401,9 @@ class YahooFinanceClient {
           fromCache: false,
         };
       } catch (err) {
+        if (isAbortError(err)) {
+          throw err;
+        }
         // Fallback to stale IndexedDB cache if offline or rate-limited
         if (cached && cached.bars.length > 0) {
           this.notifyStats();
@@ -360,11 +418,15 @@ class YahooFinanceClient {
         }
         throw err;
       } finally {
-        this.inFlightCharts.delete(cacheKey);
+        if (!options.signal) {
+          this.inFlightCharts.delete(cacheKey);
+        }
       }
     })();
 
-    this.inFlightCharts.set(cacheKey, reqPromise);
+    if (!options.signal) {
+      this.inFlightCharts.set(cacheKey, reqPromise);
+    }
     return reqPromise;
   }
 
@@ -464,7 +526,10 @@ class YahooFinanceClient {
     return reqPromise;
   }
 
-  async searchSymbols(query: string): Promise<SymbolSearchItem[]> {
+  async searchSymbols(
+    query: string,
+    options: { signal?: AbortSignal } = {}
+  ): Promise<SymbolSearchItem[]> {
     const normalized = query.trim();
     if (!normalized) return [];
 
@@ -476,37 +541,36 @@ class YahooFinanceClient {
     }
 
     const key = normalized.toLowerCase();
-    const existing = this.inFlightSearches.get(key);
-    if (existing) return existing;
+    if (!options.signal) {
+      const existing = this.inFlightSearches.get(key);
+      if (existing) return existing;
+    }
 
     const reqPromise = (async (): Promise<SymbolSearchItem[]> => {
       try {
         this.sessionMisses += 1;
         const url = `${API_BASE}/v1/finance/search?q=${encodeURIComponent(normalized)}&quotesCount=10&newsCount=0`;
-        const res = await fetch(url);
+        const res = await fetch(url, options.signal ? { signal: options.signal } : undefined);
         if (!res.ok) return cached?.items ?? [];
-        const data = (await res.json()) as YahooSearchResponse;
-
-        const items: SymbolSearchItem[] = (data.quotes ?? [])
-          .filter((q) => q.symbol && q.isYahooFinance !== false)
-          .map((q) => ({
-            symbol: q.symbol!.toUpperCase(),
-            name: q.shortname || q.longname || q.symbol!,
-            exchange: q.exchDisp || q.exchange || '',
-            type: q.typeDisp || q.quoteType || '',
-          }));
+        const raw: unknown = await res.json();
+        const items = parseYahooSearchPayload(raw);
 
         await cacheDB.setSearch(normalized, items, SEARCH_TTL_MS);
         this.notifyStats();
         return items;
-      } catch {
+      } catch (err) {
+        if (isAbortError(err)) throw err;
         return cached?.items ?? [];
       } finally {
-        this.inFlightSearches.delete(key);
+        if (!options.signal) {
+          this.inFlightSearches.delete(key);
+        }
       }
     })();
 
-    this.inFlightSearches.set(key, reqPromise);
+    if (!options.signal) {
+      this.inFlightSearches.set(key, reqPromise);
+    }
     return reqPromise;
   }
 }

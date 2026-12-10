@@ -5,7 +5,6 @@ import { cacheDB } from './db/indexedDb';
 import {
   DEFAULT_CHART_COLORS,
   DEFAULT_WATCHLIST_SECTIONS,
-  TIMEFRAMES,
   type ChartColorSettings,
   type ChartVisualType,
   type DrawingToolId,
@@ -37,6 +36,13 @@ import {
   parseTradingViewWatchlist,
   validateTxtFile,
 } from './utils/tradingViewParser';
+import {
+  isAbortError,
+  sanitizeStringArray,
+  sanitizeSymbol,
+  sanitizeTimeframe,
+  sanitizeWatchlistSections,
+} from './utils/validation';
 
 function cloneDefaultSections(): WatchlistSection[] {
   return DEFAULT_WATCHLIST_SECTIONS.map((sec) => ({
@@ -55,6 +61,7 @@ class TradingViewCloneApp {
   private loadingQuoteSymbols = new Set<string>();
   private activeMeta: SymbolMeta | null = null;
   private chartReqSeq = 0;
+  private chartAbortController: AbortController | null = null;
   private themeMode: ThemeMode = 'light';
   private chartColors: ChartColorSettings = { ...DEFAULT_CHART_COLORS };
   private hadLocalTheme = false;
@@ -175,47 +182,41 @@ class TradingViewCloneApp {
 
   private async bootstrap(): Promise<void> {
     const [
-      savedSymbol,
-      savedTf,
-      savedSections,
-      savedCollapsed,
-      savedTheme,
-      savedColors,
+      rawSymbol,
+      rawTf,
+      rawSections,
+      rawCollapsed,
+      rawTheme,
+      rawColors,
       cachedQuotes,
     ] = await Promise.all([
-      cacheDB.getPref<string>('activeSymbol', 'IWM'),
-      cacheDB.getPref<Timeframe>('activeTimeframe', '1D'),
-      cacheDB.getPref<WatchlistSection[] | null>('watchlistSections', null),
-      cacheDB.getPref<string[]>('collapsedCategories', []),
-      cacheDB.getPref<ThemeMode | null>('themeMode', null),
-      cacheDB.getPref<ChartColorSettings | null>('chartColors', null),
+      cacheDB.getPref('activeSymbol'),
+      cacheDB.getPref('activeTimeframe'),
+      cacheDB.getPref('watchlistSections'),
+      cacheDB.getPref('collapsedCategories'),
+      cacheDB.getPref('themeMode'),
+      cacheDB.getPref('chartColors'),
       yahooClient.getCachedQuotesSnapshot(),
     ]);
 
-    if (!this.hadLocalTheme && savedTheme !== null) {
-      this.themeMode = sanitizeThemeMode(savedTheme);
+    if (!this.hadLocalTheme && rawTheme !== undefined && rawTheme !== null) {
+      this.themeMode = sanitizeThemeMode(rawTheme);
       this.applyThemeMode(this.themeMode);
       saveStoredThemeMode(this.themeMode);
     }
 
-    if (!this.hadLocalColors && savedColors !== null) {
-      this.chartColors = sanitizeChartColors(savedColors);
+    if (!this.hadLocalColors && rawColors !== undefined && rawColors !== null) {
+      this.chartColors = sanitizeChartColors(rawColors);
       this.applyCanvasBackground(this.chartColors.canvasBg);
       this.chart.setColors(this.chartColors);
       this.colorEditor.setColors(this.chartColors);
       saveStoredChartColors(this.chartColors);
     }
 
-    this.symbol = savedSymbol || 'IWM';
-    this.timeframe = TIMEFRAMES.includes(savedTf) ? savedTf : '1D';
-
-    if (Array.isArray(savedSections) && savedSections.length > 0) {
-      this.watchlistSections = savedSections;
-    } else {
-      this.watchlistSections = cloneDefaultSections();
-    }
-
-    this.collapsedCategories = new Set(Array.isArray(savedCollapsed) ? savedCollapsed : []);
+    this.symbol = sanitizeSymbol(rawSymbol, 'IWM');
+    this.timeframe = sanitizeTimeframe(rawTf, '1D');
+    this.watchlistSections = sanitizeWatchlistSections(rawSections) ?? cloneDefaultSections();
+    this.collapsedCategories = new Set(sanitizeStringArray(rawCollapsed));
     this.quotes = cachedQuotes.quotes;
     this.freshQuoteSymbols = cachedQuotes.freshSymbols;
 
@@ -379,16 +380,20 @@ class TradingViewCloneApp {
     timeframe: Timeframe,
     forceRefresh: boolean
   ): Promise<void> {
+    this.chartAbortController?.abort();
+    const controller = new AbortController();
+    this.chartAbortController = controller;
+
     const seq = ++this.chartReqSeq;
     this.topToolbar.update({ symbol, timeframe, isLoading: true });
     this.chartOverlay.setLoading(symbol, timeframe);
 
     try {
       const [series, savedDrawings] = await Promise.all([
-        yahooClient.getChartData(symbol, timeframe, { forceRefresh }),
+        yahooClient.getChartData(symbol, timeframe, { forceRefresh, signal: controller.signal }),
         cacheDB.getDrawings(symbol),
       ]);
-      if (seq !== this.chartReqSeq) return;
+      if (seq !== this.chartReqSeq || controller.signal.aborted) return;
 
       this.symbol = series.symbol;
       this.activeMeta = series.meta;
@@ -448,12 +453,16 @@ class TradingViewCloneApp {
 
       document.title = `${series.symbol} ${formatPrice(series.meta.regularMarketPrice, series.meta.priceHint)} (${formatPercent(series.meta.changePercent)}) · ${timeframe} — ChartView`;
     } catch (err) {
-      if (seq !== this.chartReqSeq) return;
+      if (seq !== this.chartReqSeq || isAbortError(err)) return;
       const msg = err instanceof Error ? err.message : 'Unable to fetch chart data';
       this.topToolbar.update({ isLoading: false });
       this.chartOverlay.setError(msg, () => {
         void this.loadChart(symbol, timeframe, true);
       });
+    } finally {
+      if (this.chartAbortController === controller) {
+        this.chartAbortController = null;
+      }
     }
   }
 
@@ -570,10 +579,10 @@ class TradingViewCloneApp {
     const entry = mapTradingViewToken(rawSymbol);
     if (!entry.symbol) return;
 
-    if (this.watchlistSections.length === 0) {
+    const first = this.watchlistSections[0];
+    if (!first) {
       this.watchlistSections = [{ name: 'WATCHLIST', items: [entry] }];
     } else {
-      const first = this.watchlistSections[0];
       const alreadyExists = first.items.some((item) => item.symbol === entry.symbol);
       if (!alreadyExists) {
         first.items = [entry, ...first.items];

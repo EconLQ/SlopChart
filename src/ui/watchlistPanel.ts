@@ -45,7 +45,7 @@ function badgeColor(symbol: string): string {
   for (let i = 0; i < symbol.length; i++) {
     hash = (hash * 31 + symbol.charCodeAt(i)) >>> 0;
   }
-  return BADGE_COLORS[hash % BADGE_COLORS.length];
+  return BADGE_COLORS[hash % BADGE_COLORS.length] ?? '#2962ff';
 }
 
 interface RowDomRefs {
@@ -194,7 +194,10 @@ export class WatchlistPanel {
   private render(): void {
     const prevScrollTop = this.root.querySelector('.wl-table-wrap')?.scrollTop ?? 0;
 
-    const showCategories = this.sections.length > 1 || (this.sections.length === 1 && this.sections[0].name !== 'WATCHLIST');
+    const firstSection = this.sections[0];
+    const showCategories =
+      this.sections.length > 1 ||
+      (this.sections.length === 1 && firstSection !== undefined && firstSection.name !== 'WATCHLIST');
 
     const bodyHtml = this.sections
       .map((sec, secIdx) => {

@@ -426,7 +426,7 @@ export class ChartController {
       const list = this.currentBars;
       const idx = ch.dataIndex;
       const bar = list[idx] ?? (ch.kLineData as unknown as CandleBar);
-      const prevBar = idx > 0 ? list[idx - 1] : null;
+      const prevBar = idx > 0 ? (list[idx - 1] ?? null) : null;
       this.crosshairCallback({ bar, prevBar });
     });
 
