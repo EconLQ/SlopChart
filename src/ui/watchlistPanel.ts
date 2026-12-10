@@ -1,3 +1,4 @@
+import getTheme from '../styles/theme';
 import type {
   SymbolMeta,
   WatchlistEntry,
@@ -27,25 +28,13 @@ export interface WatchlistNotice {
   text: string;
 }
 
-const BADGE_COLORS = [
-  '#2962ff',
-  '#089981',
-  '#f23645',
-  '#ff9800',
-  '#7e57c2',
-  '#00897b',
-  '#1e88e5',
-  '#e53935',
-  '#3949ab',
-  '#43a047',
-];
-
 function badgeColor(symbol: string): string {
+  const palette = getTheme().badgePalette;
   let hash = 0;
   for (let i = 0; i < symbol.length; i++) {
     hash = (hash * 31 + symbol.charCodeAt(i)) >>> 0;
   }
-  return BADGE_COLORS[hash % BADGE_COLORS.length] ?? '#2962ff';
+  return palette[hash % palette.length] ?? getTheme().colors.accent;
 }
 
 interface RowDomRefs {

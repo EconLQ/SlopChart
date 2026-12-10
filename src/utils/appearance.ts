@@ -1,8 +1,5 @@
-import {
-  DEFAULT_CHART_COLORS,
-  type ChartColorSettings,
-  type ThemeMode,
-} from '../types';
+import { DEFAULT_CHART_COLORS } from '../styles/themes/defaultLight';
+import type { ChartColorSettings, ThemeMode } from '../types';
 import { isRecord } from './validation';
 
 export const THEME_STORAGE_KEY = 'slopchart:themeMode';

@@ -6,7 +6,6 @@ import {
   type Styles,
 } from 'klinecharts';
 import {
-  DEFAULT_CHART_COLORS,
   TIMEFRAME_CONFIGS,
   type CandleBar,
   type ChartColorSettings,
@@ -17,7 +16,7 @@ import {
   type SavedDrawingPoint,
   type Timeframe,
 } from '../types';
-import getTheme, { getCanvasTone } from '../styles/theme';
+import getTheme, { DEFAULT_CHART_COLORS, getCanvasTone } from '../styles/theme';
 import { hexToRgba, isDarkColor } from '../utils/appearance';
 import { asFiniteNumber, isRecord } from '../utils/validation';
 

@@ -3,7 +3,6 @@ import { yahooClient } from './api/yahooClient';
 import { ChartController } from './chart/chartController';
 import { cacheDB } from './db/indexedDb';
 import {
-  DEFAULT_CHART_COLORS,
   DEFAULT_WATCHLIST_SECTIONS,
   type ChartColorSettings,
   type ChartVisualType,
@@ -21,7 +20,7 @@ import { CommandModal } from './ui/commandModal';
 import { LeftToolbar } from './ui/leftToolbar';
 import { TopToolbar } from './ui/topToolbar';
 import { WatchlistPanel } from './ui/watchlistPanel';
-import { applyCanvasTheme, applyTheme } from './styles/theme';
+import { DEFAULT_CHART_COLORS, applyCanvasTheme, applyTheme } from './styles/theme';
 import {
   loadStoredChartColors,
   loadStoredThemeMode,
@@ -52,7 +51,7 @@ function cloneDefaultSections(): WatchlistSection[] {
   }));
 }
 
-class TradingViewCloneApp {
+class SlopChartApp {
   private symbol = 'IWM';
   private timeframe: Timeframe = '1D';
   private watchlistSections: WatchlistSection[] = cloneDefaultSections();
@@ -72,6 +71,8 @@ class TradingViewCloneApp {
   private statsRefreshTimer: number | null = null;
   private statsRefreshInFlight = false;
   private statsRefreshPending = false;
+  private statsUnsubscribe: () => void;
+  private keydownHandler: (e: KeyboardEvent) => void;
 
   private chartStageEl: HTMLElement;
   private chart: ChartController;
@@ -105,8 +106,8 @@ class TradingViewCloneApp {
       this.hadLocalColors = true;
     }
 
-    this.applyThemeMode(this.themeMode);
-    this.applyCanvasBackground(this.chartColors.canvasBg);
+    applyTheme(this.themeMode);
+    applyCanvasTheme(this.chartStageEl, this.chartColors.canvasBg);
 
     this.chart = new ChartController(chartCanvasEl, this.chartColors);
     this.chartOverlay = new ChartOverlay(chartOverlayEl, chartStatusEl);
@@ -173,12 +174,38 @@ class TradingViewCloneApp {
       void cacheDB.setDrawings(this.symbol, drawings);
     });
 
-    yahooClient.onStatsChange(() => {
+    this.statsUnsubscribe = yahooClient.onStatsChange(() => {
       this.scheduleCacheStatsRefresh();
     });
 
-    this.bindGlobalKeyboard();
+    this.keydownHandler = (e: KeyboardEvent) => this.handleGlobalKeydown(e);
+    window.addEventListener('keydown', this.keydownHandler);
     void this.bootstrap();
+  }
+
+  destroy(): void {
+    window.removeEventListener('keydown', this.keydownHandler);
+    this.statsUnsubscribe();
+    this.chartAbortController?.abort();
+    this.chartAbortController = null;
+    if (this.colorSaveTimer !== null) {
+      window.clearTimeout(this.colorSaveTimer);
+      this.colorSaveTimer = null;
+    }
+    if (this.colorRafId !== null) {
+      window.cancelAnimationFrame(this.colorRafId);
+      this.colorRafId = null;
+    }
+    if (this.statsRefreshTimer !== null) {
+      window.clearTimeout(this.statsRefreshTimer);
+      this.statsRefreshTimer = null;
+    }
+    this.chart.destroy();
+    this.topToolbar.destroy();
+    this.leftToolbar.destroy();
+    this.watchlistPanel.destroy();
+    this.colorEditor.destroy();
+    this.commandModal.destroy();
   }
 
   private async bootstrap(): Promise<void> {
@@ -202,13 +229,13 @@ class TradingViewCloneApp {
 
     if (!this.hadLocalTheme && rawTheme !== undefined && rawTheme !== null) {
       this.themeMode = sanitizeThemeMode(rawTheme);
-      this.applyThemeMode(this.themeMode);
+      applyTheme(this.themeMode);
       saveStoredThemeMode(this.themeMode);
     }
 
     if (!this.hadLocalColors && rawColors !== undefined && rawColors !== null) {
       this.chartColors = sanitizeChartColors(rawColors);
-      this.applyCanvasBackground(this.chartColors.canvasBg);
+      applyCanvasTheme(this.chartStageEl, this.chartColors.canvasBg);
       this.chart.setColors(this.chartColors);
       this.colorEditor.setColors(this.chartColors);
       saveStoredChartColors(this.chartColors);
@@ -244,62 +271,52 @@ class TradingViewCloneApp {
     void yahooClient.pruneExpiredCache();
   }
 
-  private bindGlobalKeyboard(): void {
-    window.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+  private handleGlobalKeydown(e: KeyboardEvent): void {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-      const target = e.target instanceof HTMLElement ? e.target : null;
-      const isEditable =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
+    const target = e.target instanceof HTMLElement ? e.target : null;
+    const isEditable =
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable);
 
-      if (this.commandModal.isOpen() || isEditable) return;
+    if (this.commandModal.isOpen() || isEditable) return;
 
-      if (e.key === 'Escape') {
-        if (this.colorEditor.isOpen()) {
-          this.colorEditor.close();
-          return;
-        }
-        this.leftToolbar.setActiveTool('cursor');
+    if (e.key === 'Escape') {
+      if (this.colorEditor.isOpen()) {
+        this.colorEditor.close();
         return;
       }
+      this.leftToolbar.setActiveTool('cursor');
+      return;
+    }
 
-      if (/^[a-zA-Z]$/.test(e.key)) {
-        e.preventDefault();
-        this.colorEditor.close();
-        this.commandModal.openSymbolSearch(e.key.toUpperCase(), 'symbol');
-        return;
-      }
+    if (/^[a-zA-Z]$/.test(e.key)) {
+      e.preventDefault();
+      this.colorEditor.close();
+      this.commandModal.openSymbolSearch(e.key.toUpperCase(), 'symbol');
+      return;
+    }
 
-      if (/^[0-9]$/.test(e.key)) {
-        e.preventDefault();
-        this.colorEditor.close();
-        this.commandModal.openIntervalChange(e.key, this.timeframe);
-        return;
-      }
+    if (/^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+      this.colorEditor.close();
+      this.commandModal.openIntervalChange(e.key, this.timeframe);
+      return;
+    }
 
-      if (e.key === '/') {
-        e.preventDefault();
-        this.colorEditor.close();
-        this.commandModal.openSymbolSearch('', 'symbol');
-      }
-    });
-  }
-
-  private applyThemeMode(mode: ThemeMode): void {
-    applyTheme(mode);
-  }
-
-  private applyCanvasBackground(canvasBg: string): void {
-    applyCanvasTheme(this.chartStageEl, canvasBg);
+    if (e.key === '/') {
+      e.preventDefault();
+      this.colorEditor.close();
+      this.commandModal.openSymbolSearch('', 'symbol');
+    }
   }
 
   private toggleTheme(): void {
     this.themeMode = this.themeMode === 'dark' ? 'light' : 'dark';
-    this.applyThemeMode(this.themeMode);
+    applyTheme(this.themeMode);
     saveStoredThemeMode(this.themeMode);
     void cacheDB.setPref('themeMode', this.themeMode);
     this.topToolbar.update({ themeMode: this.themeMode });
@@ -307,7 +324,7 @@ class TradingViewCloneApp {
 
   private updateChartColors(colors: ChartColorSettings, commit: boolean): void {
     this.chartColors = sanitizeChartColors(colors);
-    this.applyCanvasBackground(this.chartColors.canvasBg);
+    applyCanvasTheme(this.chartStageEl, this.chartColors.canvasBg);
     this.topToolbar.update({ chartColors: this.chartColors });
 
     if (commit) {
@@ -453,7 +470,7 @@ class TradingViewCloneApp {
         updatedQuoteSymbols: [series.symbol],
       });
 
-      document.title = `${series.symbol} ${formatPrice(series.meta.regularMarketPrice, series.meta.priceHint)} (${formatPercent(series.meta.changePercent)}) · ${timeframe} — ChartView`;
+      document.title = `${series.symbol} ${formatPrice(series.meta.regularMarketPrice, series.meta.priceHint)} (${formatPercent(series.meta.changePercent)}) · ${timeframe} — SlopChart`;
     } catch (err) {
       if (seq !== this.chartReqSeq || isAbortError(err)) return;
       const msg = err instanceof Error ? err.message : 'Unable to fetch chart data';
@@ -652,4 +669,4 @@ class TradingViewCloneApp {
   }
 }
 
-new TradingViewCloneApp();
+new SlopChartApp();

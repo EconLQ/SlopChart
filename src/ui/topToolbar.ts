@@ -1,5 +1,5 @@
+import { DEFAULT_CHART_COLORS } from '../styles/theme';
 import {
-  DEFAULT_CHART_COLORS,
   TIMEFRAMES,
   type CacheStats,
   type ChartColorSettings,

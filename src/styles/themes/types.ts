@@ -92,9 +92,10 @@ export interface ApplicationTheme {
     rightWidth: string;
     rightWidthCompact: string;
   };
+  badgePalette: readonly string[];
   chart: {
     defaultColors: ChartColorSettings;
-    indicatorLines: [string, string, string, string];
+    indicatorLines: readonly [string, string, string, string];
     noChangeVolume: string;
     areaLineColor: string;
     areaGradientTop: string;

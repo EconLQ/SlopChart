@@ -1,4 +1,5 @@
-import { DEFAULT_CHART_COLORS, type ChartColorSettings } from '../types';
+import { DEFAULT_CHART_COLORS } from '../styles/theme';
+import type { ChartColorSettings } from '../types';
 import { isValidHexInput, normalizeHexColor } from '../utils/appearance';
 import { isColorKey } from '../utils/validation';
 

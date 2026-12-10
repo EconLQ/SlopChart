@@ -1,6 +1,6 @@
-export type Timeframe = '1H' | '4H' | '1D' | '1W' | '1M';
+export const TIMEFRAMES = ['1H', '4H', '1D', '1W', '1M'] as const;
 
-export const TIMEFRAMES: readonly Timeframe[] = ['1H', '4H', '1D', '1W', '1M'] as const;
+export type Timeframe = (typeof TIMEFRAMES)[number];
 
 export interface TimeframeConfig {
   id: Timeframe;
@@ -155,16 +155,6 @@ export interface ChartColorSettings {
   upWick: string;
   downWick: string;
 }
-
-export const DEFAULT_CHART_COLORS: ChartColorSettings = {
-  canvasBg: '#ffffff',
-  upBody: '#089981',
-  downBody: '#f23645',
-  upBorder: '#089981',
-  downBorder: '#f23645',
-  upWick: '#089981',
-  downWick: '#f23645',
-};
 
 export type IndicatorId = 'EMA' | 'MA' | 'BOLL' | 'RSI' | 'MACD';
 
