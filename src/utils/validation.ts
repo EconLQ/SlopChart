@@ -33,6 +33,8 @@ const DRAWING_TOOL_IDS: ReadonlySet<string> = new Set<DrawingToolId>([
   'priceLine',
   'parallelStraightLine',
   'fibonacciLine',
+  'longPosition',
+  'shortPosition',
   'simpleAnnotation',
 ]);
 

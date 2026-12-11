@@ -166,6 +166,8 @@ export type DrawingToolId =
   | 'priceLine'
   | 'parallelStraightLine'
   | 'fibonacciLine'
+  | 'longPosition'
+  | 'shortPosition'
   | 'simpleAnnotation';
 
 export interface SavedDrawingPoint {

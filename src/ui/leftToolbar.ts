@@ -76,6 +76,28 @@ const TOOLS: ToolItem[] = [
     </svg>`,
   },
   {
+    id: 'longPosition',
+    label: 'Long Position',
+    svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.4">
+      <rect x="4" y="3.5" width="14" height="8.5" rx="1" fill="var(--up)" fill-opacity="0.24" stroke="var(--up)"/>
+      <rect x="4" y="12" width="14" height="6.5" rx="1" fill="var(--down)" fill-opacity="0.2" stroke="var(--down)"/>
+      <path d="M3 12h16" stroke-linecap="round"/>
+      <path d="M9 8.8L11 6.8L13 8.8" stroke="var(--up)" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="4" cy="12" r="1.5" fill="var(--bg-chrome)"/>
+    </svg>`,
+  },
+  {
+    id: 'shortPosition',
+    label: 'Short Position',
+    svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.4">
+      <rect x="4" y="3.5" width="14" height="6.5" rx="1" fill="var(--down)" fill-opacity="0.2" stroke="var(--down)"/>
+      <rect x="4" y="10" width="14" height="8.5" rx="1" fill="var(--up)" fill-opacity="0.24" stroke="var(--up)"/>
+      <path d="M3 10h16" stroke-linecap="round"/>
+      <path d="M9 13.2L11 15.2L13 13.2" stroke="var(--up)" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="4" cy="10" r="1.5" fill="var(--bg-chrome)"/>
+    </svg>`,
+  },
+  {
     id: 'simpleAnnotation',
     label: 'Text Note',
     svg: `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6">

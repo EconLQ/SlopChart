@@ -19,6 +19,11 @@ import {
 import getTheme, { DEFAULT_CHART_COLORS, getCanvasTone } from '../styles/theme';
 import { hexToRgba, isDarkColor } from '../utils/appearance';
 import { asFiniteNumber, isRecord } from '../utils/validation';
+import {
+  buildDefaultPositionPoints,
+  isPositionTool,
+  registerPositionOverlays,
+} from './positionOverlays';
 
 const MAIN_PANE_INDICATORS = new Set<IndicatorId>(['EMA', 'MA', 'BOLL']);
 
@@ -393,6 +398,7 @@ export class ChartController {
   }
 
   private mount(): void {
+    registerPositionOverlays();
     const chart = init(this.container, {
       locale: 'en-US',
       styles: buildTradingViewStyles(this.visualType, this.colors),
@@ -658,13 +664,39 @@ export class ChartController {
     return Array.from(this.activeIndicators.keys());
   }
 
+  cancelActiveDrawing(): void {
+    if (!this.chart) return;
+    const inProgress = this.chart
+      .getOverlays({ paneId: 'candle_pane' })
+      .filter((overlay) => overlay.currentStep !== -1);
+    if (inProgress.length === 0) return;
+
+    this.suppressDrawingEvents = true;
+    try {
+      for (const overlay of inProgress) {
+        this.chart.removeOverlay({ id: overlay.id });
+      }
+    } finally {
+      this.suppressDrawingEvents = false;
+    }
+  }
+
   activateDrawingTool(tool: DrawingToolId, onComplete?: () => void): void {
-    if (!this.chart || tool === 'cursor') return;
-    this.chart.createOverlay({
+    if (!this.chart) return;
+    this.cancelActiveDrawing();
+    if (tool === 'cursor') return;
+    const chart = this.chart;
+    chart.createOverlay({
       name: tool,
       paneId: 'candle_pane',
       extendData: tool === 'simpleAnnotation' ? 'Note' : undefined,
-      onDrawEnd: () => {
+      onDrawEnd: ({ overlay }) => {
+        if (isPositionTool(tool) && overlay.points.length === 1 && overlay.points[0]) {
+          const expanded = buildDefaultPositionPoints(chart, overlay.points[0], tool);
+          if (expanded) {
+            chart.overrideOverlay({ id: overlay.id, points: expanded });
+          }
+        }
         this.emitDrawingsChange();
         onComplete?.();
       },

@@ -881,7 +881,7 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-weight: 600;
+  font-weight: 400;
   color: var(--text-primary);
 }
 
