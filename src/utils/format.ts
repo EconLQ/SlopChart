@@ -1,3 +1,17 @@
+const numberFormatCache = new Map<number, Intl.NumberFormat>();
+
+function getNumberFormatter(digits: number): Intl.NumberFormat {
+  let formatter = numberFormatCache.get(digits);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    });
+    numberFormatCache.set(digits, formatter);
+  }
+  return formatter;
+}
+
 export function formatPrice(value: number, precision = 2): string {
   if (!Number.isFinite(value)) return '—';
   const abs = Math.abs(value);
@@ -7,10 +21,7 @@ export function formatPrice(value: number, precision = 2): string {
   } else if (abs >= 1000) {
     digits = 2;
   }
-  return value.toLocaleString('en-US', {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  });
+  return getNumberFormatter(digits).format(value);
 }
 
 export function formatSignedPrice(value: number, precision = 2): string {
@@ -31,7 +42,7 @@ export function formatVolume(value: number | undefined): string {
   if (abs >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`;
   if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
   if (abs >= 1_000) return `${(value / 1_000).toFixed(2)}K`;
-  return Math.round(value).toLocaleString('en-US');
+  return getNumberFormatter(0).format(Math.round(value));
 }
 
 export function formatTimeAgo(timestampMs: number): string {

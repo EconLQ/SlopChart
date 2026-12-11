@@ -1,5 +1,15 @@
-import { DEFAULT_CHART_COLORS } from '../../types';
+import type { ChartColorSettings } from '../../types';
 import type { ApplicationTheme, CanvasToneTokens } from './types';
+
+export const DEFAULT_CHART_COLORS: ChartColorSettings = {
+  canvasBg: '#ffffff',
+  upBody: '#089981',
+  downBody: '#f23645',
+  upBorder: '#089981',
+  downBorder: '#f23645',
+  upWick: '#089981',
+  downWick: '#f23645',
+};
 
 export const SHARED_THEME_TOKENS = {
   fonts: {
@@ -25,14 +35,21 @@ export const SHARED_THEME_TOKENS = {
     rightWidth: '296px',
     rightWidthCompact: '240px',
   },
+  badgePalette: [
+    '#2962ff',
+    '#089981',
+    '#f23645',
+    '#ff9800',
+    '#7e57c2',
+    '#00897b',
+    '#1e88e5',
+    '#e53935',
+    '#3949ab',
+    '#43a047',
+  ],
   chart: {
     defaultColors: { ...DEFAULT_CHART_COLORS },
-    indicatorLines: ['#2962ff', '#ff9800', '#9c27b0', '#089981'] as [
-      string,
-      string,
-      string,
-      string,
-    ],
+    indicatorLines: ['#2962ff', '#ff9800', '#9c27b0', '#089981'],
     noChangeVolume: 'rgba(120, 123, 134, 0.35)',
     areaLineColor: '#2962ff',
     areaGradientTop: 'rgba(41, 98, 255, 0.02)',
@@ -41,7 +58,10 @@ export const SHARED_THEME_TOKENS = {
     separatorActiveBg: 'rgba(41, 98, 255, 0.12)',
     overlayLineColor: '#2962ff',
   },
-};
+} satisfies Pick<
+  ApplicationTheme,
+  'fonts' | 'spacing' | 'radii' | 'layout' | 'badgePalette' | 'chart'
+>;
 
 export const LIGHT_CANVAS_TONE: CanvasToneTokens = {
   tone: 'light',

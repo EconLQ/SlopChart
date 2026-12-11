@@ -1,5 +1,5 @@
+import { DEFAULT_CHART_COLORS } from '../styles/theme';
 import {
-  DEFAULT_CHART_COLORS,
   TIMEFRAMES,
   type CacheStats,
   type ChartColorSettings,
@@ -9,6 +9,13 @@ import {
   type Timeframe,
 } from '../types';
 import { escapeHtml } from '../utils/format';
+import { isChartVisualType, isIndicatorId, isTimeframe } from '../utils/validation';
+
+type ToolbarMenu = 'indicators' | 'style' | 'cache';
+
+function isToolbarMenu(value: unknown): value is ToolbarMenu {
+  return value === 'indicators' || value === 'style' || value === 'cache';
+}
 
 export interface TopToolbarCallbacks {
   onOpenSymbolSearch: () => void;
@@ -54,15 +61,32 @@ export class TopToolbar {
   private themeMode: ThemeMode = 'light';
   private chartColors: ChartColorSettings = { ...DEFAULT_CHART_COLORS };
   private isColorEditorOpen = false;
-  private openMenu: 'indicators' | 'style' | 'cache' | null = null;
+  private openMenu: ToolbarMenu | null = null;
+  private previewRefs: {
+    upBody: SVGElement | null;
+    upWick: SVGElement | null;
+    downBody: SVGElement | null;
+    downWick: SVGElement | null;
+  } | null = null;
+  private cacheRefs: {
+    totalLabel: HTMLElement | null;
+    candles: HTMLElement | null;
+    quotes: HTMLElement | null;
+    searches: HTMLElement | null;
+    session: HTMLElement | null;
+  } | null = null;
+  private rootClickHandler: (e: MouseEvent) => void;
   private docClickHandler: (e: MouseEvent) => void;
 
   constructor(root: HTMLElement, cb: TopToolbarCallbacks) {
     this.root = root;
     this.cb = cb;
 
+    this.rootClickHandler = (e: MouseEvent) => this.handleRootClick(e);
+    this.root.addEventListener('click', this.rootClickHandler);
+
     this.docClickHandler = (e: MouseEvent) => {
-      if (this.openMenu && !this.root.contains(e.target as Node)) {
+      if (this.openMenu && (!(e.target instanceof Node) || !this.root.contains(e.target))) {
         this.openMenu = null;
         this.render();
       }
@@ -93,6 +117,17 @@ export class TopToolbar {
       state.themeMode === undefined &&
       state.isColorEditorOpen === undefined;
 
+    const onlyCacheStatsChanged =
+      state.cacheStats !== undefined &&
+      state.symbol === undefined &&
+      state.timeframe === undefined &&
+      state.visualType === undefined &&
+      state.activeIndicators === undefined &&
+      state.isLoading === undefined &&
+      state.themeMode === undefined &&
+      state.chartColors === undefined &&
+      state.isColorEditorOpen === undefined;
+
     if (state.symbol !== undefined) this.symbol = state.symbol;
     if (state.timeframe !== undefined) this.timeframe = state.timeframe;
     if (state.visualType !== undefined) this.visualType = state.visualType;
@@ -110,27 +145,48 @@ export class TopToolbar {
       return;
     }
 
+    if (onlyCacheStatsChanged) {
+      this.patchCacheStats();
+      return;
+    }
+
     this.render();
   }
 
   private patchColorPreview(): void {
-    const upBody = this.root.querySelector<SVGElement>('[data-preview="up-body"]');
-    const upWick = this.root.querySelector<SVGElement>('[data-preview="up-wick"]');
-    const downBody = this.root.querySelector<SVGElement>('[data-preview="down-body"]');
-    const downWick = this.root.querySelector<SVGElement>('[data-preview="down-wick"]');
-    if (upBody) {
-      upBody.setAttribute('fill', this.chartColors.upBody);
-      upBody.setAttribute('stroke', this.chartColors.upBorder);
+    const refs = this.previewRefs;
+    if (!refs) return;
+    if (refs.upBody) {
+      refs.upBody.setAttribute('fill', this.chartColors.upBody);
+      refs.upBody.setAttribute('stroke', this.chartColors.upBorder);
     }
-    if (upWick) {
-      upWick.setAttribute('stroke', this.chartColors.upWick);
+    if (refs.upWick) {
+      refs.upWick.setAttribute('stroke', this.chartColors.upWick);
     }
-    if (downBody) {
-      downBody.setAttribute('fill', this.chartColors.downBody);
-      downBody.setAttribute('stroke', this.chartColors.downBorder);
+    if (refs.downBody) {
+      refs.downBody.setAttribute('fill', this.chartColors.downBody);
+      refs.downBody.setAttribute('stroke', this.chartColors.downBorder);
     }
-    if (downWick) {
-      downWick.setAttribute('stroke', this.chartColors.downWick);
+    if (refs.downWick) {
+      refs.downWick.setAttribute('stroke', this.chartColors.downWick);
+    }
+  }
+
+  private patchCacheStats(): void {
+    const refs = this.cacheRefs;
+    if (!refs) return;
+    const totalCached =
+      this.cacheStats.candleEntries +
+      this.cacheStats.quoteEntries +
+      this.cacheStats.searchEntries;
+    if (refs.totalLabel) {
+      refs.totalLabel.textContent = `IDB Cache (${totalCached})`;
+    }
+    if (refs.candles) refs.candles.textContent = String(this.cacheStats.candleEntries);
+    if (refs.quotes) refs.quotes.textContent = String(this.cacheStats.quoteEntries);
+    if (refs.searches) refs.searches.textContent = String(this.cacheStats.searchEntries);
+    if (refs.session) {
+      refs.session.textContent = `${this.cacheStats.sessionHits} / ${this.cacheStats.sessionMisses}`;
     }
   }
 
@@ -340,17 +396,17 @@ export class TopToolbar {
             title="IndexedDB local cache stats"
           >
             <span class="tb-cache-dot"></span>
-            <span class="tb-btn-label">IDB Cache (${totalCached})</span>
+            <span class="tb-btn-label" data-cache-total>IDB Cache (${totalCached})</span>
           </button>
           ${
             this.openMenu === 'cache'
               ? `<div class="tb-popover tb-popover-right tb-cache-popover">
                   <div class="tb-pop-header">IndexedDB Cache</div>
                   <div class="tb-cache-rows">
-                    <div class="tb-cache-row"><span>Cached charts</span><strong>${this.cacheStats.candleEntries}</strong></div>
-                    <div class="tb-cache-row"><span>Cached quotes</span><strong>${this.cacheStats.quoteEntries}</strong></div>
-                    <div class="tb-cache-row"><span>Cached searches</span><strong>${this.cacheStats.searchEntries}</strong></div>
-                    <div class="tb-cache-row"><span>Session hits / API calls</span><strong>${this.cacheStats.sessionHits} / ${this.cacheStats.sessionMisses}</strong></div>
+                    <div class="tb-cache-row"><span>Cached charts</span><strong data-cache-candles>${this.cacheStats.candleEntries}</strong></div>
+                    <div class="tb-cache-row"><span>Cached quotes</span><strong data-cache-quotes>${this.cacheStats.quoteEntries}</strong></div>
+                    <div class="tb-cache-row"><span>Cached searches</span><strong data-cache-searches>${this.cacheStats.searchEntries}</strong></div>
+                    <div class="tb-cache-row"><span>Session hits / API calls</span><strong data-cache-session>${this.cacheStats.sessionHits} / ${this.cacheStats.sessionMisses}</strong></div>
                   </div>
                   <button type="button" class="tb-cache-clear-btn" data-action="clear-cache">
                     Clear cached API data
@@ -374,73 +430,96 @@ export class TopToolbar {
       </div>
     `;
 
-    this.bindEvents();
+    this.previewRefs = {
+      upBody: this.root.querySelector<SVGElement>('[data-preview="up-body"]'),
+      upWick: this.root.querySelector<SVGElement>('[data-preview="up-wick"]'),
+      downBody: this.root.querySelector<SVGElement>('[data-preview="down-body"]'),
+      downWick: this.root.querySelector<SVGElement>('[data-preview="down-wick"]'),
+    };
+    this.cacheRefs = {
+      totalLabel: this.root.querySelector<HTMLElement>('[data-cache-total]'),
+      candles: this.root.querySelector<HTMLElement>('[data-cache-candles]'),
+      quotes: this.root.querySelector<HTMLElement>('[data-cache-quotes]'),
+      searches: this.root.querySelector<HTMLElement>('[data-cache-searches]'),
+      session: this.root.querySelector<HTMLElement>('[data-cache-session]'),
+    };
   }
 
-  private bindEvents(): void {
-    this.root
-      .querySelector('[data-action="open-search"]')
-      ?.addEventListener('click', () => this.cb.onOpenSymbolSearch());
+  private handleRootClick(e: MouseEvent): void {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-tf]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const tf = btn.dataset.tf as Timeframe;
-        this.cb.onSelectTimeframe(tf);
-      });
-    });
+    const tfBtn = target.closest<HTMLButtonElement>('[data-tf]');
+    if (tfBtn) {
+      const tf = tfBtn.dataset.tf;
+      if (isTimeframe(tf)) this.cb.onSelectTimeframe(tf);
+      return;
+    }
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-menu]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const menu = btn.dataset.menu as 'indicators' | 'style' | 'cache';
+    const menuBtn = target.closest<HTMLButtonElement>('[data-menu]');
+    if (menuBtn) {
+      e.stopPropagation();
+      const menu = menuBtn.dataset.menu;
+      if (isToolbarMenu(menu)) {
         const nextMenu = this.openMenu === menu ? null : menu;
         this.openMenu = nextMenu;
         if (nextMenu) {
           this.cb.onOpenMenu?.();
         }
         this.render();
-      });
-    });
-
-    this.root.querySelector('[data-action="toggle-colors"]')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (this.openMenu) {
-        this.openMenu = null;
-        this.render();
       }
-      this.cb.onToggleColorEditor();
-    });
+      return;
+    }
 
-    this.root.querySelector('[data-action="toggle-theme"]')?.addEventListener('click', () => {
-      this.cb.onToggleTheme();
-    });
-
-    this.root.querySelectorAll<HTMLButtonElement>('[data-visual]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const visual = btn.dataset.visual as ChartVisualType;
+    const visualBtn = target.closest<HTMLButtonElement>('[data-visual]');
+    if (visualBtn) {
+      const visual = visualBtn.dataset.visual;
+      if (isChartVisualType(visual)) {
         this.openMenu = null;
         this.cb.onSelectVisualType(visual);
-      });
-    });
+      }
+      return;
+    }
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-indicator]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const ind = btn.dataset.indicator as IndicatorId;
+    const indBtn = target.closest<HTMLButtonElement>('[data-indicator]');
+    if (indBtn) {
+      const ind = indBtn.dataset.indicator;
+      if (isIndicatorId(ind)) {
         this.cb.onToggleIndicator(ind);
-      });
-    });
+      }
+      return;
+    }
 
-    this.root.querySelector('[data-action="refresh"]')?.addEventListener('click', () => {
-      this.cb.onRefresh();
-    });
+    const actionBtn = target.closest<HTMLButtonElement>('[data-action]');
+    if (!actionBtn) return;
 
-    this.root.querySelector('[data-action="clear-cache"]')?.addEventListener('click', () => {
-      this.openMenu = null;
-      this.cb.onClearCache();
-    });
+    switch (actionBtn.dataset.action) {
+      case 'open-search':
+        this.cb.onOpenSymbolSearch();
+        break;
+      case 'toggle-colors':
+        e.stopPropagation();
+        if (this.openMenu) {
+          this.openMenu = null;
+          this.render();
+        }
+        this.cb.onToggleColorEditor();
+        break;
+      case 'toggle-theme':
+        this.cb.onToggleTheme();
+        break;
+      case 'refresh':
+        this.cb.onRefresh();
+        break;
+      case 'clear-cache':
+        this.openMenu = null;
+        this.cb.onClearCache();
+        break;
+    }
   }
 
   destroy(): void {
+    this.root.removeEventListener('click', this.rootClickHandler);
     document.removeEventListener('click', this.docClickHandler);
   }
 }

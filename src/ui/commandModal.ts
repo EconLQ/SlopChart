@@ -6,6 +6,7 @@ import {
   type Timeframe,
 } from '../types';
 import { escapeHtml } from '../utils/format';
+import { isAbortError, isTimeframe } from '../utils/validation';
 
 export type ModalMode = 'symbol' | 'watchlist-add' | 'interval';
 
@@ -14,6 +15,22 @@ export interface CommandModalCallbacks {
   onAddWatchlistSymbol: (symbol: string) => void;
   onSelectTimeframe: (tf: Timeframe) => void;
 }
+
+type SymbolModalState = {
+  kind: 'symbol' | 'watchlist-add';
+  query: string;
+  results: SymbolSearchItem[];
+  isSearching: boolean;
+  selectedIndex: number;
+};
+
+type IntervalModalState = {
+  kind: 'interval';
+  query: string;
+  selectedTimeframe: Timeframe;
+};
+
+type ModalState = { kind: 'closed' } | SymbolModalState | IntervalModalState;
 
 const POPULAR_SYMBOLS: SymbolSearchItem[] = [
   { symbol: 'IWM', name: 'iShares Russell 2000 ETF', exchange: 'NYSEArca', type: 'ETF' },
@@ -69,42 +86,78 @@ export function parseIntervalInput(raw: string): Timeframe | null {
 export class CommandModal {
   private root: HTMLElement;
   private cb: CommandModalCallbacks;
-  private mode: ModalMode | null = null;
-  private query = '';
-  private searchResults: SymbolSearchItem[] = POPULAR_SYMBOLS;
-  private isSearching = false;
-  private selectedIndex = 0;
-  private selectedTimeframe: Timeframe = '1D';
+  private state: ModalState = { kind: 'closed' };
   private searchTimer: number | null = null;
+  private searchAbortController: AbortController | null = null;
   private searchSeq = 0;
+  private rootClickHandler: (e: MouseEvent) => void;
 
   constructor(root: HTMLElement, cb: CommandModalCallbacks) {
     this.root = root;
     this.cb = cb;
+    this.rootClickHandler = (e: MouseEvent) => this.handleRootClick(e);
+    this.root.addEventListener('click', this.rootClickHandler);
+  }
+
+  private handleRootClick(e: MouseEvent): void {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+
+    if (target.closest('[data-action="close"]')) {
+      this.close();
+      return;
+    }
+
+    const symBtn = target.closest<HTMLButtonElement>('[data-sym]');
+    if (symBtn) {
+      const sym = symBtn.dataset.sym;
+      if (sym) this.commitSymbol(sym);
+      return;
+    }
+
+    const tfBtn = target.closest<HTMLButtonElement>('[data-tf]');
+    if (tfBtn) {
+      const tf = tfBtn.dataset.tf;
+      if (isTimeframe(tf)) {
+        this.close();
+        this.cb.onSelectTimeframe(tf);
+      }
+    }
+  }
+
+  destroy(): void {
+    this.close();
+    this.root.removeEventListener('click', this.rootClickHandler);
   }
 
   isOpen(): boolean {
-    return this.mode !== null;
+    return this.state.kind !== 'closed';
   }
 
   openSymbolSearch(initialText = '', mode: 'symbol' | 'watchlist-add' = 'symbol'): void {
-    this.mode = mode;
-    this.query = initialText.toUpperCase();
-    this.selectedIndex = 0;
-    this.searchResults = this.filterLocalSymbols(this.query);
+    const query = initialText.toUpperCase();
+    this.state = {
+      kind: mode,
+      query,
+      results: this.filterLocalSymbols(query),
+      isSearching: false,
+      selectedIndex: 0,
+    };
     this.render();
     this.focusInput();
 
-    if (this.query.trim().length > 0) {
-      this.triggerSearch(this.query);
+    if (query.trim().length > 0) {
+      this.triggerSearch(query);
     }
   }
 
   openIntervalChange(initialText = '', currentTimeframe: Timeframe = '1D'): void {
-    this.mode = 'interval';
-    this.query = initialText;
     const parsed = parseIntervalInput(initialText);
-    this.selectedTimeframe = parsed ?? currentTimeframe;
+    this.state = {
+      kind: 'interval',
+      query: initialText,
+      selectedTimeframe: parsed ?? currentTimeframe,
+    };
     this.render();
     this.focusInput();
   }
@@ -114,7 +167,9 @@ export class CommandModal {
       window.clearTimeout(this.searchTimer);
       this.searchTimer = null;
     }
-    this.mode = null;
+    this.searchAbortController?.abort();
+    this.searchAbortController = null;
+    this.state = { kind: 'closed' };
     this.root.innerHTML = '';
     this.root.className = 'modal-root';
     this.root.setAttribute('aria-hidden', 'true');
@@ -131,31 +186,62 @@ export class CommandModal {
   }
 
   private triggerSearch(query: string): void {
+    if (this.state.kind !== 'symbol' && this.state.kind !== 'watchlist-add') return;
+
     if (this.searchTimer !== null) {
       window.clearTimeout(this.searchTimer);
+      this.searchTimer = null;
     }
+    this.searchAbortController?.abort();
+    this.searchAbortController = null;
+
     const trimmed = query.trim();
     if (!trimmed) {
-      this.isSearching = false;
-      this.searchResults = POPULAR_SYMBOLS;
-      this.selectedIndex = 0;
-      this.updateResultsList();
+      this.state.isSearching = false;
+      this.state.results = POPULAR_SYMBOLS;
+      this.state.selectedIndex = 0;
+      this.updateResultsList(this.state);
       return;
     }
 
-    this.isSearching = true;
-    this.updateResultsList();
+    this.state.isSearching = true;
+    this.updateResultsList(this.state);
     const seq = ++this.searchSeq;
 
     this.searchTimer = window.setTimeout(async () => {
-      const items = await yahooClient.searchSymbols(trimmed);
-      if (seq !== this.searchSeq || (this.mode !== 'symbol' && this.mode !== 'watchlist-add')) {
-        return;
+      this.searchTimer = null;
+      const controller = new AbortController();
+      this.searchAbortController = controller;
+      try {
+        const items = await yahooClient.searchSymbols(trimmed, { signal: controller.signal });
+        if (
+          controller.signal.aborted ||
+          seq !== this.searchSeq ||
+          (this.state.kind !== 'symbol' && this.state.kind !== 'watchlist-add')
+        ) {
+          return;
+        }
+        this.state.isSearching = false;
+        this.state.results = items.length > 0 ? items : this.filterLocalSymbols(trimmed);
+        this.state.selectedIndex = 0;
+        this.updateResultsList(this.state);
+      } catch (err) {
+        if (
+          isAbortError(err) ||
+          seq !== this.searchSeq ||
+          (this.state.kind !== 'symbol' && this.state.kind !== 'watchlist-add')
+        ) {
+          return;
+        }
+        this.state.isSearching = false;
+        this.state.results = this.filterLocalSymbols(trimmed);
+        this.state.selectedIndex = 0;
+        this.updateResultsList(this.state);
+      } finally {
+        if (this.searchAbortController === controller) {
+          this.searchAbortController = null;
+        }
       }
-      this.isSearching = false;
-      this.searchResults = items.length > 0 ? items : this.filterLocalSymbols(trimmed);
-      this.selectedIndex = 0;
-      this.updateResultsList();
     }, 180);
   }
 
@@ -169,20 +255,29 @@ export class CommandModal {
   }
 
   private render(): void {
-    if (!this.mode) return;
-
-    this.root.className = 'modal-root is-open';
-    this.root.setAttribute('aria-hidden', 'false');
-
-    if (this.mode === 'interval') {
-      this.renderIntervalModal();
-    } else {
-      this.renderSymbolModal();
+    switch (this.state.kind) {
+      case 'closed':
+        return;
+      case 'interval':
+        this.root.className = 'modal-root is-open';
+        this.root.setAttribute('aria-hidden', 'false');
+        this.renderIntervalModal(this.state);
+        return;
+      case 'symbol':
+      case 'watchlist-add':
+        this.root.className = 'modal-root is-open';
+        this.root.setAttribute('aria-hidden', 'false');
+        this.renderSymbolModal(this.state);
+        return;
+      default: {
+        const _exhaustive: never = this.state;
+        return _exhaustive;
+      }
     }
   }
 
-  private renderSymbolModal(): void {
-    const isAdd = this.mode === 'watchlist-add';
+  private renderSymbolModal(state: SymbolModalState): void {
+    const isAdd = state.kind === 'watchlist-add';
     this.root.innerHTML = `
       <div class="cmd-backdrop" data-action="close"></div>
       <div class="cmd-dialog cmd-dialog-symbol" role="dialog" aria-modal="true" aria-label="${isAdd ? 'Add symbol to watchlist' : 'Symbol search'}">
@@ -198,7 +293,7 @@ export class CommandModal {
           <input
             type="text"
             class="cmd-input"
-            value="${escapeHtml(this.query)}"
+            value="${escapeHtml(state.query)}"
             placeholder="Type ticker symbol (e.g. AAPL, NVDA, BTC-USD) and press Enter..."
             autocomplete="off"
             spellcheck="false"
@@ -214,16 +309,17 @@ export class CommandModal {
       </div>
     `;
 
-    this.updateResultsList();
-    this.bindCommonEvents();
+    this.updateResultsList(state);
 
     const input = this.root.querySelector<HTMLInputElement>('.cmd-input');
     input?.addEventListener('input', () => {
-      this.query = input.value;
-      this.triggerSearch(this.query);
+      if (this.state.kind !== 'symbol' && this.state.kind !== 'watchlist-add') return;
+      this.state.query = input.value;
+      this.triggerSearch(this.state.query);
     });
 
     input?.addEventListener('keydown', (e) => {
+      if (this.state.kind !== 'symbol' && this.state.kind !== 'watchlist-add') return;
       if (e.key === 'Escape') {
         e.preventDefault();
         this.close();
@@ -231,32 +327,31 @@ export class CommandModal {
       }
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        if (this.searchResults.length > 0) {
-          this.selectedIndex = (this.selectedIndex + 1) % this.searchResults.length;
-          this.updateResultsList();
+        if (this.state.results.length > 0) {
+          this.state.selectedIndex = (this.state.selectedIndex + 1) % this.state.results.length;
+          this.updateResultsList(this.state);
         }
         return;
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault();
-        if (this.searchResults.length > 0) {
-          this.selectedIndex =
-            (this.selectedIndex - 1 + this.searchResults.length) % this.searchResults.length;
-          this.updateResultsList();
+        if (this.state.results.length > 0) {
+          this.state.selectedIndex =
+            (this.state.selectedIndex - 1 + this.state.results.length) % this.state.results.length;
+          this.updateResultsList(this.state);
         }
         return;
       }
       if (e.key === 'Enter') {
         e.preventDefault();
-        const typed = this.query.trim().toUpperCase();
-        const picked = this.searchResults[this.selectedIndex];
-        // If user typed an exact ticker rapidly (before search returned), prioritize exact match or typed text
+        const typed = this.state.query.trim().toUpperCase();
+        const picked = this.state.results[this.state.selectedIndex];
         let symbolToLoad = '';
         if (typed) {
-          const exact = this.searchResults.find((r) => r.symbol.toUpperCase() === typed);
+          const exact = this.state.results.find((r) => r.symbol.toUpperCase() === typed);
           if (exact) {
             symbolToLoad = exact.symbol;
-          } else if (this.isSearching) {
+          } else if (this.state.isSearching) {
             symbolToLoad = typed;
           } else {
             symbolToLoad = picked?.symbol || typed;
@@ -272,19 +367,19 @@ export class CommandModal {
     });
   }
 
-  private updateResultsList(): void {
+  private updateResultsList(state: SymbolModalState): void {
     const container = this.root.querySelector('#cmd-results');
     if (!container) return;
 
-    const typed = this.query.trim().toUpperCase();
+    const typed = state.query.trim().toUpperCase();
 
-    if (this.isSearching && this.searchResults.length === 0) {
+    if (state.isSearching && state.results.length === 0) {
       container.innerHTML = `<div class="cmd-empty">Searching Yahoo Finance for "${escapeHtml(typed)}"…</div>`;
       return;
     }
 
     const directRow =
-      typed && !this.searchResults.some((item) => item.symbol.toUpperCase() === typed)
+      typed && !state.results.some((item) => item.symbol.toUpperCase() === typed)
         ? `
           <button type="button" class="cmd-result-row cmd-result-direct" data-sym="${escapeHtml(typed)}">
             <span class="cmd-res-sym">${escapeHtml(typed)}</span>
@@ -294,12 +389,12 @@ export class CommandModal {
         `
         : '';
 
-    const rows = this.searchResults
+    const rows = state.results
       .map(
         (item, idx) => `
           <button
             type="button"
-            class="cmd-result-row ${idx === this.selectedIndex ? 'is-selected' : ''}"
+            class="cmd-result-row ${idx === state.selectedIndex ? 'is-selected' : ''}"
             data-sym="${escapeHtml(item.symbol)}"
           >
             <span class="cmd-res-sym">${escapeHtml(item.symbol)}</span>
@@ -313,29 +408,22 @@ export class CommandModal {
     container.innerHTML =
       rows + directRow ||
       `<div class="cmd-empty">No matching tickers. Press Enter to query "${escapeHtml(typed)}" directly.</div>`;
-
-    container.querySelectorAll<HTMLButtonElement>('[data-sym]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const sym = btn.dataset.sym;
-        if (sym) this.commitSymbol(sym);
-      });
-    });
   }
 
   private commitSymbol(symbol: string): void {
-    const mode = this.mode;
+    const kind = this.state.kind;
     this.close();
-    if (mode === 'watchlist-add') {
+    if (kind === 'watchlist-add') {
       this.cb.onAddWatchlistSymbol(symbol.trim().toUpperCase());
     } else {
       this.cb.onSelectSymbol(symbol.trim().toUpperCase());
     }
   }
 
-  private renderIntervalModal(): void {
-    const parsed = parseIntervalInput(this.query);
+  private renderIntervalModal(state: IntervalModalState): void {
+    const parsed = parseIntervalInput(state.query);
     if (parsed) {
-      this.selectedTimeframe = parsed;
+      state.selectedTimeframe = parsed;
     }
 
     this.root.innerHTML = `
@@ -349,7 +437,7 @@ export class CommandModal {
           <input
             type="text"
             class="cmd-input cmd-interval-input"
-            value="${escapeHtml(this.query)}"
+            value="${escapeHtml(state.query)}"
             placeholder="1h, 4h, 1d, 1w, 1m..."
             autocomplete="off"
             spellcheck="false"
@@ -367,20 +455,21 @@ export class CommandModal {
       </div>
     `;
 
-    this.updateIntervalPreview();
-    this.bindCommonEvents();
+    this.updateIntervalPreview(state);
 
     const input = this.root.querySelector<HTMLInputElement>('.cmd-input');
     input?.addEventListener('input', () => {
-      this.query = input.value;
-      const next = parseIntervalInput(this.query);
+      if (this.state.kind !== 'interval') return;
+      this.state.query = input.value;
+      const next = parseIntervalInput(this.state.query);
       if (next) {
-        this.selectedTimeframe = next;
+        this.state.selectedTimeframe = next;
       }
-      this.updateIntervalPreview();
+      this.updateIntervalPreview(this.state);
     });
 
     input?.addEventListener('keydown', (e) => {
+      if (this.state.kind !== 'interval') return;
       if (e.key === 'Escape') {
         e.preventDefault();
         this.close();
@@ -388,31 +477,34 @@ export class CommandModal {
       }
       if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
         e.preventDefault();
-        const idx = TIMEFRAMES.indexOf(this.selectedTimeframe);
-        this.selectedTimeframe = TIMEFRAMES[(idx + 1) % TIMEFRAMES.length];
-        this.updateIntervalPreview();
+        const idx = TIMEFRAMES.indexOf(this.state.selectedTimeframe);
+        this.state.selectedTimeframe =
+          TIMEFRAMES[(idx + 1) % TIMEFRAMES.length] ?? this.state.selectedTimeframe;
+        this.updateIntervalPreview(this.state);
         return;
       }
       if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
         e.preventDefault();
-        const idx = TIMEFRAMES.indexOf(this.selectedTimeframe);
-        this.selectedTimeframe = TIMEFRAMES[(idx - 1 + TIMEFRAMES.length) % TIMEFRAMES.length];
-        this.updateIntervalPreview();
+        const idx = TIMEFRAMES.indexOf(this.state.selectedTimeframe);
+        this.state.selectedTimeframe =
+          TIMEFRAMES[(idx - 1 + TIMEFRAMES.length) % TIMEFRAMES.length] ??
+          this.state.selectedTimeframe;
+        this.updateIntervalPreview(this.state);
         return;
       }
       if (e.key === 'Enter') {
         e.preventDefault();
-        const tf = parseIntervalInput(this.query) ?? this.selectedTimeframe;
+        const tf = parseIntervalInput(this.state.query) ?? this.state.selectedTimeframe;
         this.close();
         this.cb.onSelectTimeframe(tf);
       }
     });
   }
 
-  private updateIntervalPreview(): void {
+  private updateIntervalPreview(state: IntervalModalState): void {
     const previewEl = this.root.querySelector('#cmd-interval-preview');
     const pillsEl = this.root.querySelector('#cmd-interval-pills');
-    const cfg = TIMEFRAME_CONFIGS[this.selectedTimeframe];
+    const cfg = TIMEFRAME_CONFIGS[state.selectedTimeframe];
 
     if (previewEl) {
       previewEl.innerHTML = `Press <kbd>Enter</kbd> to switch to <strong>${cfg.label}</strong> (${cfg.description})`;
@@ -423,25 +515,11 @@ export class CommandModal {
         (tf) => `
           <button
             type="button"
-            class="cmd-tf-pill ${tf === this.selectedTimeframe ? 'is-selected' : ''}"
+            class="cmd-tf-pill ${tf === state.selectedTimeframe ? 'is-selected' : ''}"
             data-tf="${tf}"
           >${tf}</button>
         `
       ).join('');
-
-      pillsEl.querySelectorAll<HTMLButtonElement>('[data-tf]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const tf = btn.dataset.tf as Timeframe;
-          this.close();
-          this.cb.onSelectTimeframe(tf);
-        });
-      });
     }
-  }
-
-  private bindCommonEvents(): void {
-    this.root.querySelectorAll('[data-action="close"]').forEach((el) => {
-      el.addEventListener('click', () => this.close());
-    });
   }
 }

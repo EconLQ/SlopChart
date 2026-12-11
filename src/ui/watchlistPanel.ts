@@ -1,3 +1,4 @@
+import getTheme from '../styles/theme';
 import type {
   SymbolMeta,
   WatchlistEntry,
@@ -27,25 +28,20 @@ export interface WatchlistNotice {
   text: string;
 }
 
-const BADGE_COLORS = [
-  '#2962ff',
-  '#089981',
-  '#f23645',
-  '#ff9800',
-  '#7e57c2',
-  '#00897b',
-  '#1e88e5',
-  '#e53935',
-  '#3949ab',
-  '#43a047',
-];
-
 function badgeColor(symbol: string): string {
+  const palette = getTheme().badgePalette;
   let hash = 0;
   for (let i = 0; i < symbol.length; i++) {
     hash = (hash * 31 + symbol.charCodeAt(i)) >>> 0;
   }
-  return BADGE_COLORS[hash % BADGE_COLORS.length];
+  return palette[hash % palette.length] ?? getTheme().colors.accent;
+}
+
+interface RowDomRefs {
+  row: HTMLTableRowElement;
+  priceEl: HTMLElement | null;
+  chgCell: HTMLElement | null;
+  chgText: HTMLElement | null;
 }
 
 export class WatchlistPanel {
@@ -58,13 +54,20 @@ export class WatchlistPanel {
   private activeMeta: SymbolMeta | null = null;
   private isRefreshing = false;
   private notice: WatchlistNotice | null = null;
+  private rowRefs = new Map<string, RowDomRefs[]>();
   private observer: IntersectionObserver | null = null;
   private visibleSymbols = new Set<string>();
   private dwellTimer: number | null = null;
+  private rootClickHandler: (e: MouseEvent) => void;
+  private rootChangeHandler: (e: Event) => void;
 
   constructor(root: HTMLElement, cb: WatchlistCallbacks) {
     this.root = root;
     this.cb = cb;
+    this.rootClickHandler = (e: MouseEvent) => this.handleRootClick(e);
+    this.rootChangeHandler = (e: Event) => this.handleRootChange(e);
+    this.root.addEventListener('click', this.rootClickHandler);
+    this.root.addEventListener('change', this.rootChangeHandler);
     this.render();
   }
 
@@ -72,6 +75,7 @@ export class WatchlistPanel {
     sections?: WatchlistSection[];
     collapsedCategories?: Set<string>;
     quotes?: Map<string, WatchlistQuote>;
+    updatedQuoteSymbols?: Iterable<string>;
     activeSymbol?: string;
     activeMeta?: SymbolMeta | null;
     isRefreshing?: boolean;
@@ -80,8 +84,9 @@ export class WatchlistPanel {
     const structureChanged =
       state.sections !== undefined ||
       state.collapsedCategories !== undefined ||
-      state.activeSymbol !== undefined ||
       state.notice !== undefined;
+
+    const prevActiveSymbol = this.activeSymbol;
 
     if (state.sections !== undefined) this.sections = state.sections;
     if (state.collapsedCategories !== undefined) {
@@ -95,12 +100,20 @@ export class WatchlistPanel {
 
     if (structureChanged) {
       this.render();
-    } else {
-      this.patchQuoteCells();
+      return;
+    }
+
+    if (state.activeSymbol !== undefined && state.activeSymbol !== prevActiveSymbol) {
+      this.patchActiveSymbol(prevActiveSymbol, this.activeSymbol);
+    }
+    if (state.quotes !== undefined) {
+      this.patchQuoteCells(state.updatedQuoteSymbols);
+    }
+    if (state.isRefreshing !== undefined) {
       this.patchRefreshButton();
-      if (state.activeMeta !== undefined) {
-        this.patchDetailsCard();
-      }
+    }
+    if (state.activeMeta !== undefined || state.activeSymbol !== undefined) {
+      this.patchDetailsCard();
     }
   }
 
@@ -127,18 +140,18 @@ export class WatchlistPanel {
   private renderEntryRow(entry: WatchlistEntry, sectionIdx: number): string {
     const q = this.quotes.get(entry.symbol);
     const isActive = entry.symbol === this.activeSymbol;
-    const hasData = q && Number.isFinite(q.lastPrice);
-    const isUp = hasData ? q.changePercent >= 0 : true;
-    const chgClass = !hasData ? 'val-muted' : isUp ? 'val-up' : 'val-down';
-    const priceText = hasData
-      ? formatPrice(q.lastPrice, q.priceHint)
-      : q?.error
+    const okQuote = q?.kind === 'ok' ? q : null;
+    const isUp = okQuote ? okQuote.changePercent >= 0 : true;
+    const chgClass = !okQuote ? 'val-muted' : isUp ? 'val-up' : 'val-down';
+    const priceText = okQuote
+      ? formatPrice(okQuote.lastPrice, okQuote.priceHint)
+      : q?.kind === 'error'
         ? 'N/A'
         : '—';
-    const pctText = hasData ? formatPercent(q.changePercent) : '—';
+    const pctText = okQuote ? formatPercent(okQuote.changePercent) : '—';
     const shortLetter = entry.displaySymbol.replace(/^\^/, '').slice(0, 1) || 'S';
 
-    const titleParts = [q?.name || entry.displaySymbol];
+    const titleParts = [okQuote?.name || entry.displaySymbol];
     if (entry.sourceRaw && entry.sourceRaw !== entry.symbol) {
       titleParts.push(`${entry.sourceRaw} → ${entry.symbol}`);
     } else if (entry.displaySymbol !== entry.symbol) {
@@ -176,7 +189,10 @@ export class WatchlistPanel {
   private render(): void {
     const prevScrollTop = this.root.querySelector('.wl-table-wrap')?.scrollTop ?? 0;
 
-    const showCategories = this.sections.length > 1 || (this.sections.length === 1 && this.sections[0].name !== 'WATCHLIST');
+    const firstSection = this.sections[0];
+    const showCategories =
+      this.sections.length > 1 ||
+      (this.sections.length === 1 && firstSection !== undefined && firstSection.name !== 'WATCHLIST');
 
     const bodyHtml = this.sections
       .map((sec, secIdx) => {
@@ -296,38 +312,77 @@ export class WatchlistPanel {
       tableWrap.scrollTop = prevScrollTop;
     }
 
-    this.bindEvents();
+    this.cacheRowRefs();
     this.setupVisibilityObserver();
   }
 
-  private patchQuoteCells(): void {
+  private cacheRowRefs(): void {
+    this.rowRefs.clear();
     this.root.querySelectorAll<HTMLTableRowElement>('.wl-row').forEach((row) => {
       const sym = row.dataset.symbol;
       if (!sym) return;
-      const q = this.quotes.get(sym);
-      if (!q) return;
-
-      const hasData = Number.isFinite(q.lastPrice);
-      const isUp = hasData ? q.changePercent >= 0 : true;
-      const priceEl = row.querySelector('.wl-cell-price');
-      const chgCell = row.querySelector('.wl-cell-chg');
-      const chgText = row.querySelector('.wl-chg-text');
-
-      if (priceEl) {
-        priceEl.textContent = hasData
-          ? formatPrice(q.lastPrice, q.priceHint)
-          : q.error
-            ? 'N/A'
-            : '—';
-      }
-      if (chgCell) {
-        chgCell.classList.remove('val-up', 'val-down', 'val-muted');
-        chgCell.classList.add(!hasData ? 'val-muted' : isUp ? 'val-up' : 'val-down');
-      }
-      if (chgText) {
-        chgText.textContent = hasData ? formatPercent(q.changePercent) : '—';
+      const entry: RowDomRefs = {
+        row,
+        priceEl: row.querySelector<HTMLElement>('.wl-cell-price'),
+        chgCell: row.querySelector<HTMLElement>('.wl-cell-chg'),
+        chgText: row.querySelector<HTMLElement>('.wl-chg-text'),
+      };
+      const existing = this.rowRefs.get(sym);
+      if (existing) {
+        existing.push(entry);
+      } else {
+        this.rowRefs.set(sym, [entry]);
       }
     });
+  }
+
+  private patchActiveSymbol(prevSymbol: string, nextSymbol: string): void {
+    for (const ref of this.rowRefs.get(prevSymbol) ?? []) {
+      ref.row.classList.remove('is-active');
+    }
+    for (const ref of this.rowRefs.get(nextSymbol) ?? []) {
+      ref.row.classList.add('is-active');
+    }
+  }
+
+  private patchSingleRow(ref: RowDomRefs, q: WatchlistQuote): void {
+    const okQuote = q.kind === 'ok' ? q : null;
+    const isUp = okQuote ? okQuote.changePercent >= 0 : true;
+
+    if (ref.priceEl) {
+      ref.priceEl.textContent = okQuote
+        ? formatPrice(okQuote.lastPrice, okQuote.priceHint)
+        : 'N/A';
+    }
+    if (ref.chgCell) {
+      ref.chgCell.classList.remove('val-up', 'val-down', 'val-muted');
+      ref.chgCell.classList.add(!okQuote ? 'val-muted' : isUp ? 'val-up' : 'val-down');
+    }
+    if (ref.chgText) {
+      ref.chgText.textContent = okQuote ? formatPercent(okQuote.changePercent) : '—';
+    }
+  }
+
+  private patchQuoteCells(symbols?: Iterable<string>): void {
+    if (symbols) {
+      for (const sym of symbols) {
+        const q = this.quotes.get(sym);
+        const refs = this.rowRefs.get(sym);
+        if (!q || !refs) continue;
+        for (const ref of refs) {
+          this.patchSingleRow(ref, q);
+        }
+      }
+      return;
+    }
+
+    for (const [sym, refs] of this.rowRefs.entries()) {
+      const q = this.quotes.get(sym);
+      if (!q) continue;
+      for (const ref of refs) {
+        this.patchSingleRow(ref, q);
+      }
+    }
   }
 
   private patchRefreshButton(): void {
@@ -371,11 +426,12 @@ export class WatchlistPanel {
       }, 260);
     };
 
-    this.observer = new IntersectionObserver(
+    const observer = new IntersectionObserver(
       (entries) => {
         let changed = false;
         for (const entry of entries) {
-          const sym = (entry.target as HTMLElement).dataset.symbol;
+          if (!(entry.target instanceof HTMLElement)) continue;
+          const sym = entry.target.dataset.symbol;
           if (!sym) continue;
           if (entry.isIntersecting) {
             if (!this.visibleSymbols.has(sym)) {
@@ -397,14 +453,30 @@ export class WatchlistPanel {
       }
     );
 
-    this.root.querySelectorAll<HTMLTableRowElement>('.wl-row').forEach((row) => {
-      this.observer!.observe(row);
-    });
+    this.observer = observer;
+    for (const refs of this.rowRefs.values()) {
+      for (const ref of refs) {
+        observer.observe(ref.row);
+      }
+    }
+  }
+
+  destroy(): void {
+    this.root.removeEventListener('click', this.rootClickHandler);
+    this.root.removeEventListener('change', this.rootChangeHandler);
+    this.observer?.disconnect();
+    this.observer = null;
+    if (this.dwellTimer !== null) {
+      window.clearTimeout(this.dwellTimer);
+      this.dwellTimer = null;
+    }
+    this.rowRefs.clear();
   }
 
   private renderDetailsCard(): string {
     const meta = this.activeMeta;
-    const fallbackQuote = this.quotes.get(this.activeSymbol);
+    const rawFallback = this.quotes.get(this.activeSymbol);
+    const fallbackQuote = rawFallback?.kind === 'ok' ? rawFallback : undefined;
     const symbol = meta?.symbol || fallbackQuote?.symbol || this.activeSymbol;
     const name = meta?.name || fallbackQuote?.name || symbol;
     const exchange = meta?.exchange || fallbackQuote?.exchange || '';
@@ -495,61 +567,66 @@ export class WatchlistPanel {
     `;
   }
 
-  private bindEvents(): void {
-    const fileInput = this.root.querySelector<HTMLInputElement>('#wl-txt-upload');
+  private handleRootClick(e: MouseEvent): void {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
 
-    this.root.querySelector('[data-action="upload-txt"]')?.addEventListener('click', () => {
-      if (!fileInput) return;
-      fileInput.value = '';
-      fileInput.click();
-    });
-
-    fileInput?.addEventListener('change', () => {
-      const file = fileInput.files?.[0];
-      if (file) {
-        this.cb.onImportTxtFile(file);
+    const removeBtn = target.closest<HTMLButtonElement>('[data-remove-sym]');
+    if (removeBtn) {
+      e.stopPropagation();
+      const secIdx = Number(removeBtn.dataset.removeSec);
+      const sym = removeBtn.dataset.removeSym;
+      const disp = removeBtn.dataset.removeDisplay;
+      if (!Number.isNaN(secIdx) && sym && disp) {
+        this.cb.onRemoveEntry(secIdx, sym, disp);
       }
-    });
+      return;
+    }
 
-    this.root.querySelector('[data-action="add-symbol"]')?.addEventListener('click', () => {
-      this.cb.onAddClick();
-    });
-
-    this.root.querySelector('[data-action="refresh-quotes"]')?.addEventListener('click', () => {
-      this.cb.onRefreshVisibleQuotes(this.getVisibleSymbols());
-    });
-
-    this.root.querySelector('[data-action="dismiss-notice"]')?.addEventListener('click', () => {
-      this.notice = null;
-      this.render();
-    });
-
-    this.root.querySelectorAll<HTMLTableRowElement>('.wl-cat-row').forEach((row) => {
-      row.addEventListener('click', () => {
-        const cat = row.dataset.category;
-        if (cat) this.cb.onToggleCategory(cat);
-      });
-    });
-
-    this.root.querySelectorAll<HTMLTableRowElement>('.wl-row').forEach((row) => {
-      row.addEventListener('click', (e) => {
-        const target = e.target as HTMLElement;
-        if (target.closest('[data-remove-sym]')) return;
-        const sym = row.dataset.symbol;
-        if (sym) this.cb.onSelectSymbol(sym);
-      });
-    });
-
-    this.root.querySelectorAll<HTMLButtonElement>('[data-remove-sym]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const secIdx = Number(btn.dataset.removeSec);
-        const sym = btn.dataset.removeSym;
-        const disp = btn.dataset.removeDisplay;
-        if (!Number.isNaN(secIdx) && sym && disp) {
-          this.cb.onRemoveEntry(secIdx, sym, disp);
+    const actionBtn = target.closest<HTMLButtonElement>('[data-action]');
+    if (actionBtn) {
+      switch (actionBtn.dataset.action) {
+        case 'upload-txt': {
+          const fileInput = this.root.querySelector<HTMLInputElement>('#wl-txt-upload');
+          if (!fileInput) return;
+          fileInput.value = '';
+          fileInput.click();
+          break;
         }
-      });
-    });
+        case 'add-symbol':
+          this.cb.onAddClick();
+          break;
+        case 'refresh-quotes':
+          this.cb.onRefreshVisibleQuotes(this.getVisibleSymbols());
+          break;
+        case 'dismiss-notice':
+          this.notice = null;
+          this.render();
+          break;
+      }
+      return;
+    }
+
+    const catRow = target.closest<HTMLTableRowElement>('.wl-cat-row');
+    if (catRow) {
+      const cat = catRow.dataset.category;
+      if (cat) this.cb.onToggleCategory(cat);
+      return;
+    }
+
+    const itemRow = target.closest<HTMLTableRowElement>('.wl-row');
+    if (itemRow) {
+      const sym = itemRow.dataset.symbol;
+      if (sym) this.cb.onSelectSymbol(sym);
+    }
+  }
+
+  private handleRootChange(e: Event): void {
+    const target = e.target;
+    if (!(target instanceof HTMLInputElement) || target.id !== 'wl-txt-upload') return;
+    const file = target.files?.[0];
+    if (file) {
+      this.cb.onImportTxtFile(file);
+    }
   }
 }

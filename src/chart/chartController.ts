@@ -2,13 +2,10 @@ import {
   dispose,
   init,
   type Chart,
-  type Crosshair,
   type DeepPartial,
-  type KLineData,
   type Styles,
 } from 'klinecharts';
 import {
-  DEFAULT_CHART_COLORS,
   TIMEFRAME_CONFIGS,
   type CandleBar,
   type ChartColorSettings,
@@ -19,10 +16,44 @@ import {
   type SavedDrawingPoint,
   type Timeframe,
 } from '../types';
-import getTheme, { getCanvasTone } from '../styles/theme';
+import getTheme, { DEFAULT_CHART_COLORS, getCanvasTone } from '../styles/theme';
 import { hexToRgba, isDarkColor } from '../utils/appearance';
+import { asFiniteNumber, isRecord } from '../utils/validation';
 
 const MAIN_PANE_INDICATORS = new Set<IndicatorId>(['EMA', 'MA', 'BOLL']);
+
+function parseCrosshairEvent(data: unknown): { dataIndex: number; fallbackBar: CandleBar } | null {
+  if (!isRecord(data)) return null;
+  const dataIndex = asFiniteNumber(data.dataIndex);
+  if (dataIndex === undefined || dataIndex < 0) return null;
+  if (!isRecord(data.kLineData)) return null;
+  const k = data.kLineData;
+  const timestamp = asFiniteNumber(k.timestamp);
+  const open = asFiniteNumber(k.open);
+  const high = asFiniteNumber(k.high);
+  const low = asFiniteNumber(k.low);
+  const close = asFiniteNumber(k.close);
+  if (
+    timestamp === undefined ||
+    open === undefined ||
+    high === undefined ||
+    low === undefined ||
+    close === undefined
+  ) {
+    return null;
+  }
+  return {
+    dataIndex,
+    fallbackBar: {
+      timestamp,
+      open,
+      high,
+      low,
+      close,
+      volume: asFiniteNumber(k.volume) ?? 0,
+    },
+  };
+}
 
 export interface CrosshairBarEvent {
   bar: CandleBar | null;
@@ -409,7 +440,7 @@ export class ChartController {
     chart.setDataLoader({
       getBars: ({ type, callback }) => {
         if (type === 'init') {
-          callback(this.currentBars as unknown as KLineData[], false);
+          callback(this.currentBars, false);
         } else {
           callback([], false);
         }
@@ -418,15 +449,15 @@ export class ChartController {
 
     chart.subscribeAction('onCrosshairChange', (data) => {
       if (!this.crosshairCallback) return;
-      const ch = data as Crosshair | undefined;
-      if (!ch || !ch.kLineData || ch.dataIndex === undefined || ch.dataIndex < 0) {
+      const parsed = parseCrosshairEvent(data);
+      if (!parsed) {
         this.crosshairCallback({ bar: null, prevBar: null });
         return;
       }
       const list = this.currentBars;
-      const idx = ch.dataIndex;
-      const bar = list[idx] ?? (ch.kLineData as unknown as CandleBar);
-      const prevBar = idx > 0 ? list[idx - 1] : null;
+      const idx = parsed.dataIndex;
+      const bar = list[idx] ?? parsed.fallbackBar;
+      const prevBar = idx > 0 ? (list[idx - 1] ?? null) : null;
       this.crosshairCallback({ bar, prevBar });
     });
 

@@ -143,12 +143,13 @@ const CRYPTO_EXCHANGES = new Set([
 export function mapTradingViewToken(rawToken: string): WatchlistEntry {
   const cleaned = rawToken.trim().toUpperCase();
   const hasColon = cleaned.includes(':');
-  const [exchange, rawTicker] = hasColon ? cleaned.split(':', 2) : ['', cleaned];
+  const [exchange = '', rawTicker = cleaned] = hasColon ? cleaned.split(':', 2) : ['', cleaned];
   const displaySymbol = rawTicker || cleaned;
 
-  if (EXACT_SYMBOL_MAP[cleaned]) {
+  const exactMatch = EXACT_SYMBOL_MAP[cleaned];
+  if (exactMatch) {
     return {
-      symbol: EXACT_SYMBOL_MAP[cleaned],
+      symbol: exactMatch,
       displaySymbol,
       sourceRaw: cleaned,
     };

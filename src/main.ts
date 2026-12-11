@@ -3,9 +3,7 @@ import { yahooClient } from './api/yahooClient';
 import { ChartController } from './chart/chartController';
 import { cacheDB } from './db/indexedDb';
 import {
-  DEFAULT_CHART_COLORS,
   DEFAULT_WATCHLIST_SECTIONS,
-  TIMEFRAMES,
   type ChartColorSettings,
   type ChartVisualType,
   type DrawingToolId,
@@ -22,7 +20,7 @@ import { CommandModal } from './ui/commandModal';
 import { LeftToolbar } from './ui/leftToolbar';
 import { TopToolbar } from './ui/topToolbar';
 import { WatchlistPanel } from './ui/watchlistPanel';
-import { applyCanvasTheme, applyTheme } from './styles/theme';
+import { DEFAULT_CHART_COLORS, applyCanvasTheme, applyTheme } from './styles/theme';
 import {
   loadStoredChartColors,
   loadStoredThemeMode,
@@ -37,6 +35,14 @@ import {
   parseTradingViewWatchlist,
   validateTxtFile,
 } from './utils/tradingViewParser';
+import {
+  isAbortError,
+  requireElement,
+  sanitizeStringArray,
+  sanitizeSymbol,
+  sanitizeTimeframe,
+  sanitizeWatchlistSections,
+} from './utils/validation';
 
 function cloneDefaultSections(): WatchlistSection[] {
   return DEFAULT_WATCHLIST_SECTIONS.map((sec) => ({
@@ -45,7 +51,7 @@ function cloneDefaultSections(): WatchlistSection[] {
   }));
 }
 
-class TradingViewCloneApp {
+class SlopChartApp {
   private symbol = 'IWM';
   private timeframe: Timeframe = '1D';
   private watchlistSections: WatchlistSection[] = cloneDefaultSections();
@@ -55,11 +61,18 @@ class TradingViewCloneApp {
   private loadingQuoteSymbols = new Set<string>();
   private activeMeta: SymbolMeta | null = null;
   private chartReqSeq = 0;
+  private chartAbortController: AbortController | null = null;
   private themeMode: ThemeMode = 'light';
   private chartColors: ChartColorSettings = { ...DEFAULT_CHART_COLORS };
   private hadLocalTheme = false;
   private hadLocalColors = false;
   private colorSaveTimer: number | null = null;
+  private colorRafId: number | null = null;
+  private statsRefreshTimer: number | null = null;
+  private statsRefreshInFlight = false;
+  private statsRefreshPending = false;
+  private statsUnsubscribe: () => void;
+  private keydownHandler: (e: KeyboardEvent) => void;
 
   private chartStageEl: HTMLElement;
   private chart: ChartController;
@@ -71,15 +84,15 @@ class TradingViewCloneApp {
   private commandModal: CommandModal;
 
   constructor() {
-    const topToolbarEl = document.getElementById('top-toolbar')!;
-    const leftToolbarEl = document.getElementById('left-toolbar')!;
-    this.chartStageEl = document.getElementById('chart-stage')!;
-    const chartOverlayEl = document.getElementById('chart-overlay')!;
-    const chartCanvasEl = document.getElementById('chart-canvas')!;
-    const chartStatusEl = document.getElementById('chart-status')!;
-    const watchlistEl = document.getElementById('watchlist-panel')!;
-    const colorEditorRootEl = document.getElementById('color-editor-root')!;
-    const modalRootEl = document.getElementById('modal-root')!;
+    const topToolbarEl = requireElement('top-toolbar');
+    const leftToolbarEl = requireElement('left-toolbar');
+    this.chartStageEl = requireElement('chart-stage');
+    const chartOverlayEl = requireElement('chart-overlay');
+    const chartCanvasEl = requireElement('chart-canvas');
+    const chartStatusEl = requireElement('chart-status');
+    const watchlistEl = requireElement('watchlist-panel');
+    const colorEditorRootEl = requireElement('color-editor-root');
+    const modalRootEl = requireElement('modal-root');
 
     const storedTheme = loadStoredThemeMode();
     if (storedTheme) {
@@ -93,8 +106,8 @@ class TradingViewCloneApp {
       this.hadLocalColors = true;
     }
 
-    this.applyThemeMode(this.themeMode);
-    this.applyCanvasBackground(this.chartColors.canvasBg);
+    applyTheme(this.themeMode);
+    applyCanvasTheme(this.chartStageEl, this.chartColors.canvasBg);
 
     this.chart = new ChartController(chartCanvasEl, this.chartColors);
     this.chartOverlay = new ChartOverlay(chartOverlayEl, chartStatusEl);
@@ -161,57 +174,77 @@ class TradingViewCloneApp {
       void cacheDB.setDrawings(this.symbol, drawings);
     });
 
-    yahooClient.onStatsChange(() => {
-      void this.refreshCacheStats();
+    this.statsUnsubscribe = yahooClient.onStatsChange(() => {
+      this.scheduleCacheStatsRefresh();
     });
 
-    this.bindGlobalKeyboard();
+    this.keydownHandler = (e: KeyboardEvent) => this.handleGlobalKeydown(e);
+    window.addEventListener('keydown', this.keydownHandler);
     void this.bootstrap();
+  }
+
+  destroy(): void {
+    window.removeEventListener('keydown', this.keydownHandler);
+    this.statsUnsubscribe();
+    this.chartAbortController?.abort();
+    this.chartAbortController = null;
+    if (this.colorSaveTimer !== null) {
+      window.clearTimeout(this.colorSaveTimer);
+      this.colorSaveTimer = null;
+    }
+    if (this.colorRafId !== null) {
+      window.cancelAnimationFrame(this.colorRafId);
+      this.colorRafId = null;
+    }
+    if (this.statsRefreshTimer !== null) {
+      window.clearTimeout(this.statsRefreshTimer);
+      this.statsRefreshTimer = null;
+    }
+    this.chart.destroy();
+    this.topToolbar.destroy();
+    this.leftToolbar.destroy();
+    this.watchlistPanel.destroy();
+    this.colorEditor.destroy();
+    this.commandModal.destroy();
   }
 
   private async bootstrap(): Promise<void> {
     const [
-      savedSymbol,
-      savedTf,
-      savedSections,
-      savedCollapsed,
-      savedTheme,
-      savedColors,
+      rawSymbol,
+      rawTf,
+      rawSections,
+      rawCollapsed,
+      rawTheme,
+      rawColors,
       cachedQuotes,
     ] = await Promise.all([
-      cacheDB.getPref<string>('activeSymbol', 'IWM'),
-      cacheDB.getPref<Timeframe>('activeTimeframe', '1D'),
-      cacheDB.getPref<WatchlistSection[] | null>('watchlistSections', null),
-      cacheDB.getPref<string[]>('collapsedCategories', []),
-      cacheDB.getPref<ThemeMode | null>('themeMode', null),
-      cacheDB.getPref<ChartColorSettings | null>('chartColors', null),
+      cacheDB.getPref('activeSymbol'),
+      cacheDB.getPref('activeTimeframe'),
+      cacheDB.getPref('watchlistSections'),
+      cacheDB.getPref('collapsedCategories'),
+      cacheDB.getPref('themeMode'),
+      cacheDB.getPref('chartColors'),
       yahooClient.getCachedQuotesSnapshot(),
     ]);
 
-    if (!this.hadLocalTheme && savedTheme !== null) {
-      this.themeMode = sanitizeThemeMode(savedTheme);
-      this.applyThemeMode(this.themeMode);
+    if (!this.hadLocalTheme && rawTheme !== undefined && rawTheme !== null) {
+      this.themeMode = sanitizeThemeMode(rawTheme);
+      applyTheme(this.themeMode);
       saveStoredThemeMode(this.themeMode);
     }
 
-    if (!this.hadLocalColors && savedColors !== null) {
-      this.chartColors = sanitizeChartColors(savedColors);
-      this.applyCanvasBackground(this.chartColors.canvasBg);
+    if (!this.hadLocalColors && rawColors !== undefined && rawColors !== null) {
+      this.chartColors = sanitizeChartColors(rawColors);
+      applyCanvasTheme(this.chartStageEl, this.chartColors.canvasBg);
       this.chart.setColors(this.chartColors);
       this.colorEditor.setColors(this.chartColors);
       saveStoredChartColors(this.chartColors);
     }
 
-    this.symbol = savedSymbol || 'IWM';
-    this.timeframe = TIMEFRAMES.includes(savedTf) ? savedTf : '1D';
-
-    if (Array.isArray(savedSections) && savedSections.length > 0) {
-      this.watchlistSections = savedSections;
-    } else {
-      this.watchlistSections = cloneDefaultSections();
-    }
-
-    this.collapsedCategories = new Set(Array.isArray(savedCollapsed) ? savedCollapsed : []);
+    this.symbol = sanitizeSymbol(rawSymbol, 'IWM');
+    this.timeframe = sanitizeTimeframe(rawTf, '1D');
+    this.watchlistSections = sanitizeWatchlistSections(rawSections) ?? cloneDefaultSections();
+    this.collapsedCategories = new Set(sanitizeStringArray(rawCollapsed));
     this.quotes = cachedQuotes.quotes;
     this.freshQuoteSymbols = cachedQuotes.freshSymbols;
 
@@ -235,64 +268,55 @@ class TradingViewCloneApp {
 
     await this.refreshCacheStats();
     void this.loadChart(this.symbol, this.timeframe, false);
+    void yahooClient.pruneExpiredCache();
   }
 
-  private bindGlobalKeyboard(): void {
-    window.addEventListener('keydown', (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+  private handleGlobalKeydown(e: KeyboardEvent): void {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-      const target = e.target as HTMLElement | null;
-      const isEditable =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
+    const target = e.target instanceof HTMLElement ? e.target : null;
+    const isEditable =
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable);
 
-      if (this.commandModal.isOpen() || isEditable) return;
+    if (this.commandModal.isOpen() || isEditable) return;
 
-      if (e.key === 'Escape') {
-        if (this.colorEditor.isOpen()) {
-          this.colorEditor.close();
-          return;
-        }
-        this.leftToolbar.setActiveTool('cursor');
+    if (e.key === 'Escape') {
+      if (this.colorEditor.isOpen()) {
+        this.colorEditor.close();
         return;
       }
+      this.leftToolbar.setActiveTool('cursor');
+      return;
+    }
 
-      if (/^[a-zA-Z]$/.test(e.key)) {
-        e.preventDefault();
-        this.colorEditor.close();
-        this.commandModal.openSymbolSearch(e.key.toUpperCase(), 'symbol');
-        return;
-      }
+    if (/^[a-zA-Z]$/.test(e.key)) {
+      e.preventDefault();
+      this.colorEditor.close();
+      this.commandModal.openSymbolSearch(e.key.toUpperCase(), 'symbol');
+      return;
+    }
 
-      if (/^[0-9]$/.test(e.key)) {
-        e.preventDefault();
-        this.colorEditor.close();
-        this.commandModal.openIntervalChange(e.key, this.timeframe);
-        return;
-      }
+    if (/^[0-9]$/.test(e.key)) {
+      e.preventDefault();
+      this.colorEditor.close();
+      this.commandModal.openIntervalChange(e.key, this.timeframe);
+      return;
+    }
 
-      if (e.key === '/') {
-        e.preventDefault();
-        this.colorEditor.close();
-        this.commandModal.openSymbolSearch('', 'symbol');
-      }
-    });
-  }
-
-  private applyThemeMode(mode: ThemeMode): void {
-    applyTheme(mode);
-  }
-
-  private applyCanvasBackground(canvasBg: string): void {
-    applyCanvasTheme(this.chartStageEl, canvasBg);
+    if (e.key === '/') {
+      e.preventDefault();
+      this.colorEditor.close();
+      this.commandModal.openSymbolSearch('', 'symbol');
+    }
   }
 
   private toggleTheme(): void {
     this.themeMode = this.themeMode === 'dark' ? 'light' : 'dark';
-    this.applyThemeMode(this.themeMode);
+    applyTheme(this.themeMode);
     saveStoredThemeMode(this.themeMode);
     void cacheDB.setPref('themeMode', this.themeMode);
     this.topToolbar.update({ themeMode: this.themeMode });
@@ -300,10 +324,21 @@ class TradingViewCloneApp {
 
   private updateChartColors(colors: ChartColorSettings, commit: boolean): void {
     this.chartColors = sanitizeChartColors(colors);
-    this.applyCanvasBackground(this.chartColors.canvasBg);
-    this.chart.setColors(this.chartColors);
+    applyCanvasTheme(this.chartStageEl, this.chartColors.canvasBg);
     this.topToolbar.update({ chartColors: this.chartColors });
-    saveStoredChartColors(this.chartColors);
+
+    if (commit) {
+      if (this.colorRafId !== null) {
+        window.cancelAnimationFrame(this.colorRafId);
+        this.colorRafId = null;
+      }
+      this.chart.setColors(this.chartColors);
+    } else if (this.colorRafId === null) {
+      this.colorRafId = window.requestAnimationFrame(() => {
+        this.colorRafId = null;
+        this.chart.setColors(this.chartColors);
+      });
+    }
 
     if (this.colorSaveTimer !== null) {
       window.clearTimeout(this.colorSaveTimer);
@@ -311,11 +346,13 @@ class TradingViewCloneApp {
     }
 
     if (commit) {
+      saveStoredChartColors(this.chartColors);
       void cacheDB.setPref('chartColors', this.chartColors);
     } else {
       const snapshot = { ...this.chartColors };
       this.colorSaveTimer = window.setTimeout(() => {
         this.colorSaveTimer = null;
+        saveStoredChartColors(snapshot);
         void cacheDB.setPref('chartColors', snapshot);
       }, 150);
     }
@@ -361,16 +398,20 @@ class TradingViewCloneApp {
     timeframe: Timeframe,
     forceRefresh: boolean
   ): Promise<void> {
+    this.chartAbortController?.abort();
+    const controller = new AbortController();
+    this.chartAbortController = controller;
+
     const seq = ++this.chartReqSeq;
     this.topToolbar.update({ symbol, timeframe, isLoading: true });
     this.chartOverlay.setLoading(symbol, timeframe);
 
     try {
       const [series, savedDrawings] = await Promise.all([
-        yahooClient.getChartData(symbol, timeframe, { forceRefresh }),
+        yahooClient.getChartData(symbol, timeframe, { forceRefresh, signal: controller.signal }),
         cacheDB.getDrawings(symbol),
       ]);
-      if (seq !== this.chartReqSeq) return;
+      if (seq !== this.chartReqSeq || controller.signal.aborted) return;
 
       this.symbol = series.symbol;
       this.activeMeta = series.meta;
@@ -400,6 +441,7 @@ class TradingViewCloneApp {
       });
 
       this.quotes.set(series.symbol, {
+        kind: 'ok',
         symbol: series.symbol,
         name: series.meta.name,
         exchange: series.meta.exchange,
@@ -425,16 +467,21 @@ class TradingViewCloneApp {
         activeSymbol: series.symbol,
         activeMeta: series.meta,
         quotes: this.quotes,
+        updatedQuoteSymbols: [series.symbol],
       });
 
-      document.title = `${series.symbol} ${formatPrice(series.meta.regularMarketPrice, series.meta.priceHint)} (${formatPercent(series.meta.changePercent)}) · ${timeframe} — ChartView`;
+      document.title = `${series.symbol} ${formatPrice(series.meta.regularMarketPrice, series.meta.priceHint)} (${formatPercent(series.meta.changePercent)}) · ${timeframe} — SlopChart`;
     } catch (err) {
-      if (seq !== this.chartReqSeq) return;
+      if (seq !== this.chartReqSeq || isAbortError(err)) return;
       const msg = err instanceof Error ? err.message : 'Unable to fetch chart data';
       this.topToolbar.update({ isLoading: false });
       this.chartOverlay.setError(msg, () => {
         void this.loadChart(symbol, timeframe, true);
       });
+    } finally {
+      if (this.chartAbortController === controller) {
+        this.chartAbortController = null;
+      }
     }
   }
 
@@ -470,11 +517,16 @@ class TradingViewCloneApp {
         const results = await Promise.all(
           batch.map((sym) => yahooClient.getQuote(sym, { forceRefresh }))
         );
+        const updatedSymbols: string[] = [];
         for (const quote of results) {
           this.quotes.set(quote.symbol, quote);
           this.freshQuoteSymbols.add(quote.symbol);
+          updatedSymbols.push(quote.symbol);
         }
-        this.watchlistPanel.update({ quotes: this.quotes });
+        this.watchlistPanel.update({
+          quotes: this.quotes,
+          updatedQuoteSymbols: updatedSymbols,
+        });
       }
     } finally {
       for (const sym of toFetch) {
@@ -546,10 +598,10 @@ class TradingViewCloneApp {
     const entry = mapTradingViewToken(rawSymbol);
     if (!entry.symbol) return;
 
-    if (this.watchlistSections.length === 0) {
+    const first = this.watchlistSections[0];
+    if (!first) {
       this.watchlistSections = [{ name: 'WATCHLIST', items: [entry] }];
     } else {
-      const first = this.watchlistSections[0];
       const alreadyExists = first.items.some((item) => item.symbol === entry.symbol);
       if (!alreadyExists) {
         first.items = [entry, ...first.items];
@@ -581,9 +633,30 @@ class TradingViewCloneApp {
     this.watchlistPanel.update({ sections: this.watchlistSections });
   }
 
+  private scheduleCacheStatsRefresh(): void {
+    if (this.statsRefreshTimer !== null) return;
+    this.statsRefreshTimer = window.setTimeout(() => {
+      this.statsRefreshTimer = null;
+      void this.refreshCacheStats();
+    }, 60);
+  }
+
   private async refreshCacheStats(): Promise<void> {
-    const stats = await yahooClient.getCacheStats();
-    this.topToolbar.update({ cacheStats: stats });
+    if (this.statsRefreshInFlight) {
+      this.statsRefreshPending = true;
+      return;
+    }
+    this.statsRefreshInFlight = true;
+    try {
+      const stats = await yahooClient.getCacheStats();
+      this.topToolbar.update({ cacheStats: stats });
+    } finally {
+      this.statsRefreshInFlight = false;
+      if (this.statsRefreshPending) {
+        this.statsRefreshPending = false;
+        this.scheduleCacheStatsRefresh();
+      }
+    }
   }
 
   private async clearCache(): Promise<void> {
@@ -596,4 +669,4 @@ class TradingViewCloneApp {
   }
 }
 
-new TradingViewCloneApp();
+new SlopChartApp();

@@ -1,7 +1,25 @@
-import { DEFAULT_CHART_COLORS, type ChartColorSettings } from '../types';
+import { DEFAULT_CHART_COLORS } from '../styles/theme';
+import type { ChartColorSettings } from '../types';
 import { isValidHexInput, normalizeHexColor } from '../utils/appearance';
+import { isColorKey } from '../utils/validation';
 
 type ColorKey = keyof ChartColorSettings;
+
+const COLOR_KEYS: readonly ColorKey[] = [
+  'canvasBg',
+  'upBody',
+  'downBody',
+  'upBorder',
+  'downBorder',
+  'upWick',
+  'downWick',
+] as const;
+
+interface ColorControlRefs {
+  swatch: HTMLElement | null;
+  colorInput: HTMLInputElement | null;
+  hexInput: HTMLInputElement | null;
+}
 
 export interface ChartColorEditorCallbacks {
   onChange: (colors: ChartColorSettings, commit: boolean) => void;
@@ -24,6 +42,7 @@ export class ChartColorEditor {
   private cb: ChartColorEditorCallbacks;
   private colors: ChartColorSettings;
   private openState = false;
+  private controlRefs = new Map<ColorKey, ColorControlRefs>();
   private docClickHandler: (e: MouseEvent) => void;
 
   constructor(
@@ -39,7 +58,7 @@ export class ChartColorEditor {
 
     this.docClickHandler = (e: MouseEvent) => {
       if (!this.openState) return;
-      const target = e.target as HTMLElement | null;
+      const target = e.target instanceof Element ? e.target : null;
       if (!target) return;
       if (this.root.contains(target)) return;
       if (target.closest('[data-action="toggle-colors"]')) return;
@@ -155,7 +174,19 @@ export class ChartColorEditor {
       </div>
     `;
 
+    this.cacheControlRefs();
     this.bindEvents();
+  }
+
+  private cacheControlRefs(): void {
+    this.controlRefs.clear();
+    for (const key of COLOR_KEYS) {
+      this.controlRefs.set(key, {
+        swatch: this.root.querySelector<HTMLElement>(`[data-swatch-key="${key}"]`),
+        colorInput: this.root.querySelector<HTMLInputElement>(`[data-color-key="${key}"]`),
+        hexInput: this.root.querySelector<HTMLInputElement>(`[data-hex-key="${key}"]`),
+      });
+    }
   }
 
   private bindEvents(): void {
@@ -170,7 +201,8 @@ export class ChartColorEditor {
     });
 
     this.root.querySelectorAll<HTMLInputElement>('[data-color-key]').forEach((input) => {
-      const key = input.dataset.colorKey as ColorKey;
+      const key = input.dataset.colorKey;
+      if (!isColorKey(key)) return;
       input.addEventListener('input', () => {
         this.applyKeyChange(key, input.value, false, 'color');
       });
@@ -180,7 +212,8 @@ export class ChartColorEditor {
     });
 
     this.root.querySelectorAll<HTMLInputElement>('[data-hex-key]').forEach((input) => {
-      const key = input.dataset.hexKey as ColorKey;
+      const key = input.dataset.hexKey;
+      if (!isColorKey(key)) return;
       input.addEventListener('input', () => {
         if (isValidHexInput(input.value)) {
           this.applyKeyChange(key, input.value, false, 'hex');
@@ -217,39 +250,31 @@ export class ChartColorEditor {
     if (normalized === this.colors[key] && !commit) return;
 
     this.colors = { ...this.colors, [key]: normalized };
+    const refs = this.controlRefs.get(key);
 
-    const swatch = this.root.querySelector<HTMLElement>(`[data-swatch-key="${key}"]`);
-    if (swatch) {
-      swatch.style.background = normalized;
+    if (refs?.swatch) {
+      refs.swatch.style.background = normalized;
     }
 
-    if (source !== 'color') {
-      const colorInput = this.root.querySelector<HTMLInputElement>(`[data-color-key="${key}"]`);
-      if (colorInput && colorInput.value !== normalized) {
-        colorInput.value = normalized;
-      }
+    if (source !== 'color' && refs?.colorInput && refs.colorInput.value !== normalized) {
+      refs.colorInput.value = normalized;
     }
 
-    if (source !== 'hex') {
-      const hexInput = this.root.querySelector<HTMLInputElement>(`[data-hex-key="${key}"]`);
-      if (hexInput && hexInput.value !== normalized) {
-        hexInput.value = normalized;
-      }
+    if (source !== 'hex' && refs?.hexInput && refs.hexInput.value !== normalized) {
+      refs.hexInput.value = normalized;
     }
 
     this.cb.onChange({ ...this.colors }, commit);
   }
 
   private syncInputs(): void {
-    (Object.keys(this.colors) as ColorKey[]).forEach((key) => {
+    for (const key of COLOR_KEYS) {
       const val = this.colors[key];
-      const swatch = this.root.querySelector<HTMLElement>(`[data-swatch-key="${key}"]`);
-      if (swatch) swatch.style.background = val;
-      const colorInput = this.root.querySelector<HTMLInputElement>(`[data-color-key="${key}"]`);
-      if (colorInput && colorInput.value !== val) colorInput.value = val;
-      const hexInput = this.root.querySelector<HTMLInputElement>(`[data-hex-key="${key}"]`);
-      if (hexInput && document.activeElement !== hexInput) hexInput.value = val;
-    });
+      const refs = this.controlRefs.get(key);
+      if (refs?.swatch) refs.swatch.style.background = val;
+      if (refs?.colorInput && refs.colorInput.value !== val) refs.colorInput.value = val;
+      if (refs?.hexInput && document.activeElement !== refs.hexInput) refs.hexInput.value = val;
+    }
   }
 
   destroy(): void {

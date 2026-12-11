@@ -1,6 +1,6 @@
-export type Timeframe = '1H' | '4H' | '1D' | '1W' | '1M';
+export const TIMEFRAMES = ['1H', '4H', '1D', '1W', '1M'] as const;
 
-export const TIMEFRAMES: readonly Timeframe[] = ['1H', '4H', '1D', '1W', '1M'] as const;
+export type Timeframe = (typeof TIMEFRAMES)[number];
 
 export interface TimeframeConfig {
   id: Timeframe;
@@ -63,14 +63,14 @@ export const TIMEFRAME_CONFIGS: Record<Timeframe, TimeframeConfig> = {
   },
 };
 
-export interface CandleBar {
+export type CandleBar = {
   timestamp: number;
   open: number;
   high: number;
   low: number;
   close: number;
   volume: number;
-}
+};
 
 export interface SymbolMeta {
   symbol: string;
@@ -100,7 +100,8 @@ export interface ChartSeriesData {
   fromCache: boolean;
 }
 
-export interface WatchlistQuote {
+export interface WatchlistQuoteOk {
+  kind: 'ok';
   symbol: string;
   name: string;
   exchange: string;
@@ -114,8 +115,17 @@ export interface WatchlistQuote {
   priceHint: number;
   fetchedAt: number;
   fromCache?: boolean;
-  error?: string;
 }
+
+export interface WatchlistQuoteError {
+  kind: 'error';
+  symbol: string;
+  error: string;
+  fetchedAt: number;
+  fromCache?: boolean;
+}
+
+export type WatchlistQuote = WatchlistQuoteOk | WatchlistQuoteError;
 
 export interface SymbolSearchItem {
   symbol: string;
@@ -145,16 +155,6 @@ export interface ChartColorSettings {
   upWick: string;
   downWick: string;
 }
-
-export const DEFAULT_CHART_COLORS: ChartColorSettings = {
-  canvasBg: '#ffffff',
-  upBody: '#089981',
-  downBody: '#f23645',
-  upBorder: '#089981',
-  downBorder: '#f23645',
-  upWick: '#089981',
-  downWick: '#f23645',
-};
 
 export type IndicatorId = 'EMA' | 'MA' | 'BOLL' | 'RSI' | 'MACD';
 

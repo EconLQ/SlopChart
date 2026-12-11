@@ -1,8 +1,6 @@
-import {
-  DEFAULT_CHART_COLORS,
-  type ChartColorSettings,
-  type ThemeMode,
-} from '../types';
+import { DEFAULT_CHART_COLORS } from '../styles/themes/defaultLight';
+import type { ChartColorSettings, ThemeMode } from '../types';
+import { isRecord } from './validation';
 
 export const THEME_STORAGE_KEY = 'slopchart:themeMode';
 export const CHART_COLORS_STORAGE_KEY = 'slopchart:chartColors';
@@ -53,18 +51,17 @@ export function sanitizeThemeMode(raw: unknown): ThemeMode {
 }
 
 export function sanitizeChartColors(raw: unknown): ChartColorSettings {
-  if (!raw || typeof raw !== 'object') {
+  if (!isRecord(raw)) {
     return { ...DEFAULT_CHART_COLORS };
   }
-  const obj = raw as Record<string, unknown>;
   return {
-    canvasBg: normalizeHexColor(obj.canvasBg, DEFAULT_CHART_COLORS.canvasBg),
-    upBody: normalizeHexColor(obj.upBody, DEFAULT_CHART_COLORS.upBody),
-    downBody: normalizeHexColor(obj.downBody, DEFAULT_CHART_COLORS.downBody),
-    upBorder: normalizeHexColor(obj.upBorder, DEFAULT_CHART_COLORS.upBorder),
-    downBorder: normalizeHexColor(obj.downBorder, DEFAULT_CHART_COLORS.downBorder),
-    upWick: normalizeHexColor(obj.upWick, DEFAULT_CHART_COLORS.upWick),
-    downWick: normalizeHexColor(obj.downWick, DEFAULT_CHART_COLORS.downWick),
+    canvasBg: normalizeHexColor(raw.canvasBg, DEFAULT_CHART_COLORS.canvasBg),
+    upBody: normalizeHexColor(raw.upBody, DEFAULT_CHART_COLORS.upBody),
+    downBody: normalizeHexColor(raw.downBody, DEFAULT_CHART_COLORS.downBody),
+    upBorder: normalizeHexColor(raw.upBorder, DEFAULT_CHART_COLORS.upBorder),
+    downBorder: normalizeHexColor(raw.downBorder, DEFAULT_CHART_COLORS.downBorder),
+    upWick: normalizeHexColor(raw.upWick, DEFAULT_CHART_COLORS.upWick),
+    downWick: normalizeHexColor(raw.downWick, DEFAULT_CHART_COLORS.downWick),
   };
 }
 

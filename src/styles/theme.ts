@@ -1,9 +1,14 @@
 import type { ThemeMode } from '../types';
 import { isDarkColor } from '../utils/appearance';
 import { DARK_CANVAS_TONE, DEFAULT_DARK_THEME } from './themes/defaultDark';
-import { DEFAULT_LIGHT_THEME, LIGHT_CANVAS_TONE } from './themes/defaultLight';
+import {
+  DEFAULT_CHART_COLORS,
+  DEFAULT_LIGHT_THEME,
+  LIGHT_CANVAS_TONE,
+} from './themes/defaultLight';
 import type { ApplicationTheme, CanvasToneTokens } from './themes/types';
 
+export { DEFAULT_CHART_COLORS };
 export type { ApplicationTheme, CanvasToneTokens };
 
 export const APPLICATION_THEMES: Record<ThemeMode, ApplicationTheme> = {
@@ -93,6 +98,9 @@ export function applyTheme(mode: ThemeMode): ApplicationTheme {
 export function applyCanvasTheme(stageEl: HTMLElement, canvasBg: string): CanvasToneTokens {
   const tone = getCanvasTone(canvasBg);
   document.documentElement.style.setProperty('--chart-canvas-bg', canvasBg);
+  if (stageEl.dataset.canvasTone === tone.tone) {
+    return tone;
+  }
   stageEl.dataset.canvasTone = tone.tone;
   stageEl.style.setProperty('--canvas-text-primary', tone.textPrimary);
   stageEl.style.setProperty('--canvas-text-secondary', tone.textSecondary);
