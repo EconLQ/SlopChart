@@ -226,7 +226,7 @@ function createPositionOverlayTemplate(name: PositionToolId, side: PositionSide)
             styles: {
               style: 'stroke_fill',
               color: hexToRgba(profitColor, 0.14),
-              borderColor: hexToRgba(profitColor, 0.65),
+              borderColor: hexToRgba(profitColor, 0.32),
               borderSize: 1,
               borderStyle: 'dashed',
               borderDashedValue: [3, 3],
@@ -245,7 +245,7 @@ function createPositionOverlayTemplate(name: PositionToolId, side: PositionSide)
             styles: {
               style: 'stroke_fill',
               color: hexToRgba(lossColor, 0.14),
-              borderColor: hexToRgba(lossColor, 0.65),
+              borderColor: hexToRgba(lossColor, 0.32),
               borderSize: 1,
               borderStyle: 'dashed',
               borderDashedValue: [3, 3],
@@ -317,7 +317,7 @@ function createPositionOverlayTemplate(name: PositionToolId, side: PositionSide)
           styles: {
             style: 'stroke_fill',
             color: hexToRgba(profitColor, 0.2),
-            borderColor: profitColor,
+            borderColor: hexToRgba(profitColor, 0.32),
             borderSize: 1,
             borderStyle: 'solid',
             borderDashedValue: [2, 2],
@@ -335,7 +335,7 @@ function createPositionOverlayTemplate(name: PositionToolId, side: PositionSide)
           styles: {
             style: 'stroke_fill',
             color: hexToRgba(lossColor, 0.2),
-            borderColor: lossColor,
+            borderColor: hexToRgba(lossColor, 0.32),
             borderSize: 1,
             borderStyle: 'solid',
             borderDashedValue: [2, 2],
