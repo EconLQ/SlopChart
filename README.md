@@ -10,7 +10,7 @@ A browser-based market charting app with a TradingView-style interface. It is bu
 - **Chart styles:** candles, hollow candles and area
 - **Themes and colors:** light and dark mode, plus a chart color editor for the canvas background and bullish/bearish candle body, border and wick colors
 - **Indicators:** EMA (20, 50), MA (20, 50, 200), Bollinger Bands, RSI (14), MACD and volume
-- **Drawing tools:** trend line, horizontal line, ray, price line, parallel channel, Fibonacci retracement, long position, short position and text note (right-click any drawing to remove it)
+- **Drawing tools:** trend line, horizontal line, ray, price line, parallel channel, Fibonacci retracement, long position, short position and text note (double-click a text note to edit it; right-click any drawing to remove it)
 - **Watchlist:** add and remove symbols, collapse categories, lazy-load quotes for visible rows, and import a TradingView `.txt` export
 - **Local storage:** drawings, watchlist, collapsed categories, theme, chart colors, last symbol and timeframe are saved in IndexedDB (theme and chart colors are also stored in `localStorage` for instant restore on load)
 - **Caching:** chart bars, quotes and symbol searches are cached in IndexedDB with per-timeframe TTLs, stale-cache fallback when offline or rate-limited, negative-caching for invalid tickers, and automatic pruning of expired entries
