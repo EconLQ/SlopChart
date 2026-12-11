@@ -8,11 +8,12 @@ A browser-based market charting app with a TradingView-style interface. It is bu
 
 - **Timeframes:** 1H, 4H, 1D, 1W and 1M
 - **Chart styles:** candles, hollow candles and area
-- **Indicators:** EMA (20, 50), MA (20, 50, 200), Bollinger Bands, RSI (14) and MACD
-- **Drawing tools:** trend line, horizontal line, ray, price line, parallel channel, Fibonacci retracement and text note
-- **Watchlist:** add and remove symbols, collapse categories, and import a TradingView `.txt` export
-- **Local storage:** drawings, watchlist, last symbol and timeframe are saved in the browser's IndexedDB
-- **Caching:** API responses are cached in IndexedDB to reduce requests
+- **Themes and colors:** light and dark mode, plus a chart color editor for the canvas background and bullish/bearish candle body, border and wick colors
+- **Indicators:** EMA (20, 50), MA (20, 50, 200), Bollinger Bands, RSI (14), MACD and volume
+- **Drawing tools:** trend line, horizontal line, ray, price line, parallel channel, Fibonacci retracement, long position, short position and text note (double-click a text note to edit it; right-click any drawing to remove it)
+- **Watchlist:** add and remove symbols, collapse categories, lazy-load quotes for visible rows, and import a TradingView `.txt` export
+- **Local storage:** drawings, watchlist, collapsed categories, theme, chart colors, last symbol and timeframe are saved in IndexedDB (theme and chart colors are also stored in `localStorage` for instant restore on load)
+- **Caching:** chart bars, quotes and symbol searches are cached in IndexedDB with per-timeframe TTLs, stale-cache fallback when offline or rate-limited, negative-caching for invalid tickers, and automatic pruning of expired entries
 
 ## Keyboard shortcuts
 
@@ -22,7 +23,7 @@ A browser-based market charting app with a TradingView-style interface. It is bu
 | `0`–`9` | Change the timeframe |
 | `/` | Open symbol search |
 | `↑` `↓`, `Enter` | Pick a search result |
-| `Esc` | Close the dialog or return to the crosshair |
+| `Esc` | Close the open dialog or color editor, or return to the crosshair |
 
 ## Getting started
 
@@ -73,14 +74,16 @@ The app is hosted on Netlify. Every push or merge to `main` triggers a deploy, u
 
 ```
 src/
-  api/      Yahoo Finance client and caching rules
-  chart/    Chart setup, indicators and drawings
-  db/       IndexedDB storage
-  ui/       Toolbars, watchlist, search dialog and overlay
-  utils/    Formatting and TradingView watchlist parsing
-  main.ts   Application entry point
+  api/       Yahoo Finance client, response parsing and caching rules
+  chart/     Chart setup, indicators and custom overlays
+  db/        IndexedDB storage and expired-entry pruning
+  styles/    Stylesheet and light/dark theme tokens
+  ui/        Toolbars, color editor, watchlist, search dialog and overlay
+  utils/     Formatting, appearance helpers, validation and TradingView watchlist parsing
+  types.ts   Shared types and default watchlist
+  main.ts    Application entry point
 netlify/
-  functions/  Production API proxy
+  functions/ Production API proxy
 ```
 
 ## License

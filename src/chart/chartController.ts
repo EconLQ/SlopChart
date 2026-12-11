@@ -19,6 +19,12 @@ import {
 import getTheme, { DEFAULT_CHART_COLORS, getCanvasTone } from '../styles/theme';
 import { hexToRgba, isDarkColor } from '../utils/appearance';
 import { asFiniteNumber, isRecord } from '../utils/validation';
+import {
+  buildDefaultPositionPoints,
+  isPositionTool,
+  registerPositionOverlays,
+} from './positionOverlays';
+import { registerTextAnnotationOverlay } from './textAnnotationOverlay';
 
 const MAIN_PANE_INDICATORS = new Set<IndicatorId>(['EMA', 'MA', 'BOLL']);
 
@@ -385,6 +391,7 @@ export class ChartController {
   private crosshairCallback: ((ev: CrosshairBarEvent) => void) | null = null;
   private drawingsChangeCallback: ((drawings: SavedDrawing[]) => void) | null = null;
   private suppressDrawingEvents = false;
+  private activeNoteEditorCleanup: (() => void) | null = null;
 
   constructor(container: HTMLElement, initialColors: ChartColorSettings = DEFAULT_CHART_COLORS) {
     this.container = container;
@@ -393,6 +400,8 @@ export class ChartController {
   }
 
   private mount(): void {
+    registerPositionOverlays();
+    registerTextAnnotationOverlay();
     const chart = init(this.container, {
       locale: 'en-US',
       styles: buildTradingViewStyles(this.visualType, this.colors),
@@ -520,6 +529,7 @@ export class ChartController {
 
   restoreDrawings(drawings: SavedDrawing[]): void {
     if (!this.chart) return;
+    this.closeNoteEditor();
     this.suppressDrawingEvents = true;
     try {
       this.chart.removeOverlay({ paneId: 'candle_pane' });
@@ -527,12 +537,18 @@ export class ChartController {
         if (!drawing.name || !Array.isArray(drawing.points) || drawing.points.length === 0) {
           continue;
         }
+        const isAnnotation = drawing.name === 'simpleAnnotation';
         this.chart.createOverlay({
           id: drawing.id,
           name: drawing.name,
           paneId: drawing.paneId || 'candle_pane',
           points: drawing.points,
           extendData: drawing.extendData,
+          onDoubleClick: isAnnotation
+            ? ({ overlay }) => {
+                this.openNoteEditor(overlay.id, false);
+              }
+            : undefined,
           onPressedMoveEnd: () => {
             this.emitDrawingsChange();
           },
@@ -658,16 +674,155 @@ export class ChartController {
     return Array.from(this.activeIndicators.keys());
   }
 
+  private closeNoteEditor(): void {
+    this.activeNoteEditorCleanup?.();
+    this.activeNoteEditorCleanup = null;
+  }
+
+  private openNoteEditor(overlayId: string, isNew: boolean): void {
+    if (!this.chart) return;
+    this.closeNoteEditor();
+
+    const chart = this.chart;
+    const overlay = chart.getOverlays({ id: overlayId })[0];
+    if (!overlay || !overlay.points[0]) return;
+
+    const host = this.container.parentElement ?? this.container;
+    const hostRect = host.getBoundingClientRect();
+    const rawCoord = chart.convertToPixel(overlay.points[0], { paneId: 'candle_pane' });
+    const coord = Array.isArray(rawCoord) ? rawCoord[0] : rawCoord;
+
+    const existingText = typeof overlay.extendData === 'string' ? overlay.extendData : '';
+    const editorWidth = 216;
+    const editorHeight = 32;
+    const anchorX = typeof coord?.x === 'number' && Number.isFinite(coord.x) ? coord.x : hostRect.width / 2;
+    const anchorY = typeof coord?.y === 'number' && Number.isFinite(coord.y) ? coord.y : hostRect.height / 2;
+    const left = Math.max(10, Math.min(hostRect.width - editorWidth - 10, anchorX - editorWidth / 2));
+    const top = Math.max(10, Math.min(hostRect.height - editorHeight - 10, anchorY - 82));
+
+    const wrap = document.createElement('div');
+    wrap.className = 'chart-note-editor';
+    wrap.style.left = `${Math.round(left)}px`;
+    wrap.style.top = `${Math.round(top)}px`;
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'chart-note-input';
+    input.value = isNew ? '' : existingText;
+    input.placeholder = 'Type note… (Enter to save)';
+    input.maxLength = 120;
+    input.setAttribute('aria-label', 'Edit chart note');
+    wrap.appendChild(input);
+    host.appendChild(wrap);
+
+    let finished = false;
+    let readyForBlur = false;
+
+    const cleanup = () => {
+      if (finished) return;
+      finished = true;
+      wrap.remove();
+      if (this.activeNoteEditorCleanup === cleanup) {
+        this.activeNoteEditorCleanup = null;
+      }
+    };
+
+    const commit = () => {
+      if (finished) return;
+      const trimmed = input.value.trim();
+      cleanup();
+      if (trimmed.length === 0) {
+        if (isNew) {
+          chart.removeOverlay({ id: overlayId });
+        }
+        return;
+      }
+      chart.overrideOverlay({ id: overlayId, extendData: trimmed });
+      this.emitDrawingsChange();
+    };
+
+    const cancel = () => {
+      if (finished) return;
+      cleanup();
+      if (isNew) {
+        chart.removeOverlay({ id: overlayId });
+      }
+    };
+
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commit();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        cancel();
+      }
+    });
+
+    input.addEventListener('blur', () => {
+      if (!readyForBlur) return;
+      commit();
+    });
+
+    this.activeNoteEditorCleanup = cleanup;
+
+    window.requestAnimationFrame(() => {
+      if (finished) return;
+      input.focus();
+      if (!isNew) {
+        input.select();
+      }
+      readyForBlur = true;
+    });
+  }
+
+  cancelActiveDrawing(): void {
+    if (!this.chart) return;
+    this.closeNoteEditor();
+    const inProgress = this.chart
+      .getOverlays({ paneId: 'candle_pane' })
+      .filter((overlay) => overlay.currentStep !== -1);
+    if (inProgress.length === 0) return;
+
+    this.suppressDrawingEvents = true;
+    try {
+      for (const overlay of inProgress) {
+        this.chart.removeOverlay({ id: overlay.id });
+      }
+    } finally {
+      this.suppressDrawingEvents = false;
+    }
+  }
+
   activateDrawingTool(tool: DrawingToolId, onComplete?: () => void): void {
-    if (!this.chart || tool === 'cursor') return;
-    this.chart.createOverlay({
+    if (!this.chart) return;
+    this.cancelActiveDrawing();
+    if (tool === 'cursor') return;
+    const chart = this.chart;
+    const isAnnotation = tool === 'simpleAnnotation';
+    chart.createOverlay({
       name: tool,
       paneId: 'candle_pane',
-      extendData: tool === 'simpleAnnotation' ? 'Note' : undefined,
-      onDrawEnd: () => {
+      extendData: isAnnotation ? 'Note' : undefined,
+      onDrawEnd: ({ overlay }) => {
+        if (isPositionTool(tool) && overlay.points.length === 1 && overlay.points[0]) {
+          const expanded = buildDefaultPositionPoints(chart, overlay.points[0], tool);
+          if (expanded) {
+            chart.overrideOverlay({ id: overlay.id, points: expanded });
+          }
+        }
         this.emitDrawingsChange();
         onComplete?.();
+        if (isAnnotation) {
+          this.openNoteEditor(overlay.id, true);
+        }
       },
+      onDoubleClick: isAnnotation
+        ? ({ overlay }) => {
+            this.openNoteEditor(overlay.id, false);
+          }
+        : undefined,
       onPressedMoveEnd: () => {
         this.emitDrawingsChange();
       },
@@ -680,6 +835,7 @@ export class ChartController {
 
   clearDrawings(): void {
     if (!this.chart) return;
+    this.closeNoteEditor();
     this.suppressDrawingEvents = true;
     try {
       this.chart.removeOverlay();
@@ -695,6 +851,7 @@ export class ChartController {
   }
 
   destroy(): void {
+    this.closeNoteEditor();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     if (this.chart) {

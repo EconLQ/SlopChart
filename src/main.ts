@@ -289,6 +289,7 @@ class SlopChartApp {
         this.colorEditor.close();
         return;
       }
+      this.chart.cancelActiveDrawing();
       this.leftToolbar.setActiveTool('cursor');
       return;
     }
@@ -387,7 +388,10 @@ class SlopChartApp {
   }
 
   private selectDrawingTool(tool: DrawingToolId): void {
-    if (tool === 'cursor') return;
+    if (tool === 'cursor') {
+      this.chart.cancelActiveDrawing();
+      return;
+    }
     this.chart.activateDrawingTool(tool, () => {
       this.leftToolbar.setActiveTool('cursor');
     });
